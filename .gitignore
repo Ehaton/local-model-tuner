@@ -1,0 +1,4 @@
+__pycache__/
+*.tmp
+# Your own presets stay on this PC
+presets.json
