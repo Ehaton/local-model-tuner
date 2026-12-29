@@ -6,114 +6,181 @@ Every save is backed up first, and undone if the model no longer loads.
 import ctypes, hashlib, json, os, re, secrets, socket, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import catalog
 
 HERE = Path(__file__).resolve().parent
 QWEN = Path(os.environ.get("QWEN4_DIR", Path.home() / "qwen4"))
 INI, BACKUPS, PRESETS = QWEN / "models.ini", QWEN / "backups", HERE / "presets.json"
+ENGINE, LOG = QWEN / "engine" / "llama-server.exe", QWEN / "server.log"
 PORT = int(os.environ.get("TUNER_PORT", 18437))
-API = "http://127.0.0.1:18435"
-TASK = "Qwen4 for Hermes"
+API_PORT = int(os.environ.get("QWEN4_PORT", 18435))
+API = f"http://127.0.0.1:{API_PORT}"
+TASK = os.environ.get("QWEN4_TASK", "Qwen4 for Hermes")   # empty: run start-qwen4.ps1 directly
 TOKEN = secrets.token_urlsafe(24)
 NOWIN = 0x08000000
 IDLE_EXIT = 240
 
-# One list drives the page, the checks and what may be written to models.ini.
-FIELDS = [
-    dict(key="n-cpu-moe", group="Speed and memory", name="Layers kept in system RAM", type="int", min=0, max=40, step=1, slider=True,
+# Friendlier names, advice and safe ranges for the settings that matter most here. Every other setting comes from catalog.py.
+TUNED = [
+    dict(key="n-cpu-moe", main=True, name="Layers kept in system RAM", min=0, max=40, step=1, slider=True,
          help="Lower is faster but uses more graphics memory: about 0.5 GB per layer. Raise it if other apps need the card."),
-    dict(key="ctx-size", group="Speed and memory", name="Context length", type="int", min=8192, max=262144, step=1024, unit="tokens",
+    dict(key="ctx-size", main=True, name="Context length", min=8192, max=262144, step=1024, unit="tokens",
          choices=[32768, 65536, 98304, 131072],
          help="How much the model can hold at once. Hermes expects 131,072. If you go lower, change it in Hermes too, or long chats will fail."),
-    dict(key="cache-ram", group="Speed and memory", name="Prompt cache", type="int", min=0, max=8192, step=256, unit="MB",
-         help="Lets agents take turns without rereading their whole chat. Uses system RAM. 0 turns it off."),
-    dict(key="spec-draft-n-max", group="Speed and memory", name="Tokens guessed ahead", type="int", min=1, max=4, step=1, slider=True,
-         help="The model guesses this many tokens, then checks them. 3 was no faster than 2 on this PC."),
-    dict(key="threads", group="Speed and memory", name="Processor threads", type="int", min=1, max=20, step=1,
-         help="Used for the layers kept in system RAM. 6 matches this PC's fast cores."),
-    dict(key="sleep-idle-seconds", group="Speed and memory", name="Free the card after", type="int", min=60, max=86400, step=60, unit="seconds idle",
-         help="The next message then takes about 20 seconds longer, while the model loads."),
-    dict(key="temp", group="Answers", name="Temperature", type="float", min=0, max=2, step=0.05, slider=True,
-         help="Higher gives more varied answers, lower more predictable ones. Qwen suggests 1.0 with thinking, 0.7 without."),
-    dict(key="top-p", group="Answers", name="Top P", type="float", min=0.05, max=1, step=0.01, slider=True,
-         help="Leaves out unlikely words. Qwen suggests 0.95 with thinking, 0.8 without."),
-    dict(key="top-k", group="Answers", name="Top K", type="int", min=0, max=200, step=1,
-         help="Picks from this many likely words. Qwen suggests 20. 0 means no limit."),
-    dict(key="min-p", group="Answers", name="Min P", type="float", min=0, max=1, step=0.01,
-         help="Drops words far less likely than the best one. Qwen suggests 0."),
-    dict(key="presence-penalty", group="Answers", name="Presence penalty", type="float", min=0, max=2, step=0.1, slider=True,
-         help="Discourages repetition. Qwen suggests 0 with thinking. High values can mix languages."),
-    dict(key="reasoning-budget", group="Limits", name="Thinking limit", type="int", min=0, max=65536, step=512, unit="tokens",
+    dict(key="reasoning-budget", main=True, name="Thinking limit", min=0, max=65536, step=512, unit="tokens",
          help="Thinking stops here and the answer starts. 0 turns thinking off."),
-    dict(key="n-predict", group="Limits", name="Longest reply", type="int", min=256, max=131072, step=256, unit="tokens",
+    dict(key="temp", main=True, name="Temperature", min=0, max=2, step=0.05, slider=True,
+         help="Higher gives more varied answers, lower more predictable ones. Qwen suggests 1.0 with thinking, 0.7 without."),
+    dict(key="sleep-idle-seconds", main=True, name="Free the card after", min=60, max=86400, step=60, unit="seconds idle",
+         help="The next message then takes about 20 seconds longer, while the model loads."),
+    dict(key="cache-ram", name="Prompt cache", min=0, max=8192, step=256, unit="MB",
+         help="Lets agents take turns without rereading their whole chat. Uses system RAM. 0 turns it off."),
+    dict(key="spec-draft-n-max", name="Tokens guessed ahead", min=1, max=4, step=1, slider=True,
+         help="The model guesses this many tokens, then checks them. 3 was no faster than 2 on this PC."),
+    dict(key="threads", name="Processor threads", min=1, max=20, step=1,
+         help="Used for the layers kept in system RAM. 6 matches this PC's fast cores."),
+    dict(key="top-p", name="Top P", min=0.05, max=1, step=0.01, slider=True,
+         help="Leaves out unlikely words. Qwen suggests 0.95 with thinking, 0.8 without."),
+    dict(key="top-k", name="Top K", min=0, max=200, step=1,
+         help="Picks from this many likely words. Qwen suggests 20. 0 means no limit."),
+    dict(key="min-p", name="Min P", min=0, max=1, step=0.01,
+         help="Drops words far less likely than the best one. Qwen suggests 0."),
+    dict(key="presence-penalty", name="Presence penalty", min=0, max=2, step=0.1, slider=True,
+         help="Discourages repetition. Qwen suggests 0 with thinking. High values can mix languages."),
+    dict(key="n-predict", name="Longest reply", min=256, max=131072, step=256, unit="tokens",
          help="Counts thinking and answer together, so keep it above the thinking limit."),
-    dict(key="image-max-tokens", group="Limits", name="Picture detail", type="int", min=256, max=16384, step=256, unit="tokens",
+    dict(key="image-max-tokens", name="Picture detail", min=256, max=16384, step=256, unit="tokens",
          help="Higher reads small text better but takes longer and uses more graphics memory."),
+    dict(key="parallel", name="Chats at once", min=-1, max=16, step=1, help="How many replies the model writes at the same time. Keep it at 1 with this model."),
 ]
+NOT_FILES = {"log-file", "lookup-cache-dynamic", "tts-lang"}   # made by llama.cpp, or not a file at all
+
+def build_fields(engine):
+    found, live = catalog.load(engine)
+    tuned = {f["key"]: f for f in TUNED}
+    out = [{**o, **({"more": o["help"]} if o["key"] in tuned else {}), **tuned.get(o["key"], {})} for o in found]
+    rank = {f["key"]: i for i, f in enumerate(TUNED)}
+    return sorted(out, key=lambda f: (catalog.ORDER.index(f["group"]), "locked" in f, rank.get(f["key"], 99))), live
+
+# One list drives the page, the checks and what may be written to models.ini.
+FIELDS, LIVE_LIST = build_fields(ENGINE)
 BY_KEY = {f["key"]: f for f in FIELDS}
+ALIAS = {a: f["key"] for f in FIELDS for a in (f["key"], *f["aliases"])}
+NEGATIVE = {n for f in FIELDS for n in f["neg"]}
 BUILTIN = {
-    "Recommended": {"about": "Tested on this PC on 29 Dec 2026", "values": {
+    "Recommended": {"about": "Tested on this PC on 29 Dec 2026", "speed": "71 to 85", "memory": "23.4 GB at most", "values": {
         "n-cpu-moe": 12, "ctx-size": 131072, "cache-ram": 2048, "spec-draft-n-max": 2, "threads": 6, "sleep-idle-seconds": 900,
         "temp": 1.0, "top-p": 0.95, "top-k": 20, "min-p": 0, "presence-penalty": 0,
         "reasoning-budget": 8192, "n-predict": 32768, "image-max-tokens": 4096}},
-    "Fastest": {"about": "A little quicker, but leaves under 1 GB of graphics memory", "values": {"n-cpu-moe": 11}},
-    "Share the card": {"about": "Frees about 3 GB for other apps, and is slower", "values": {"n-cpu-moe": 18}},
+    "Fastest": {"about": "Leaves under 1 GB of graphics memory", "speed": "85 to 92", "memory": "23.9 GB at most", "values": {"n-cpu-moe": 11}},
+    "Share the card": {"about": "Frees about 3 GB for other apps", "speed": "About 66", "memory": "About 3 GB less", "values": {"n-cpu-moe": 18}},
 }
 lock = threading.Lock()
-job = {"running": False, "title": "", "step": "", "result": None}
+job = {"running": False, "title": "", "step": "", "steps": [], "started": 0, "usual": 0, "result": None}
 last_seen = time.time()
 
 
 class Problem(Exception):
-    def __init__(self, msg, code=400, busy=False):
-        super().__init__(msg); self.code, self.busy = code, busy
+    def __init__(self, msg, code=400, busy=False, **more):
+        super().__init__(msg); self.code, self.busy, self.more = code, busy, more
 
 
 # ---------- models.ini ----------
-def line_re(key):
-    return re.compile(rf"(?m)^({re.escape(key)}[ \t]*=[ \t]*)([^\r\n]*)")
+LINE = re.compile(r"^([ \t]*)([A-Za-z_][\w.-]*)([ \t]*=[ \t]*)([^\r\n;#]*?)([ \t]*(?:[;#][^\r\n]*)?)(\r?\n?)$")
+YES, NO = {"on", "enabled", "true", "1"}, {"off", "disabled", "false", "0"}   # the words llama.cpp accepts
 
 def read_ini():
     raw = INI.read_bytes()
     return raw, raw.decode("utf-8-sig")
 
+def model_lines(text):
+    """(all lines, where the first model's section starts, where it ends). [*] holds shared defaults, so it is skipped."""
+    lines = text.splitlines(keepends=True); start, end = None, len(lines)
+    for i, l in enumerate(lines):
+        if m := re.match(r"[ \t]*\[[ \t]*([^\]\r\n]+?)[ \t]*\]", l):
+            if start is not None: end = i; break
+            if m[1] != "*": start = i + 1
+    return (lines, start, end) if start is not None else (lines, 0, len(lines))
+
+def to_value(f, name, word):
+    if f["type"] in ("bool", "flag"):
+        on = word.lower() in YES
+        if not on and word.lower() not in NO: return word
+        return on != (name in NEGATIVE)
+    try: return int(word) if f["type"] == "int" else float(word) if f["type"] == "float" else word
+    except ValueError: return word
+
 def values_of(text):
-    out = {}
-    for f in FIELDS:
-        m = line_re(f["key"]).search(text)
-        if m:
-            try: out[f["key"]] = (int if f["type"] == "int" else float)(m[2].strip())
-            except ValueError: pass
-    return out
+    lines, a, b = model_lines(text); found = {}
+    for l in lines[a:b]:
+        m = LINE.match(l)
+        # llama.cpp keeps the alphabetically last name if one setting appears under two names
+        if m and m[2] in ALIAS and m[4] and m[2] >= found.get(ALIAS[m[2]], ("",))[0]: found[ALIAS[m[2]]] = (m[2], m[4])
+    return {k: to_value(BY_KEY[k], *v) for k, v in found.items() if not BY_KEY[k].get("locked")}
 
 def model_id(text):
-    m = re.search(r"(?m)^\[([^\]\r\n]+)\]", text)
-    return m[1] if m else ""
+    return next((m[1] for m in re.finditer(r"(?m)^[ \t]*\[[ \t]*([^\]\r\n]+?)[ \t]*\]", text) if m[1] != "*"), "")
 
 def model_file(text):
-    m = line_re("model").search(text)
-    return Path(m[2].strip()) if m else None
+    p = values_of(text).get("model")
+    return Path(p) if p else None
 
 def clean(values):
+    """Check values from the page. None means: take it out of the file and use llama.cpp's own default."""
     if not isinstance(values, dict): raise Problem("No settings were sent.")
     out = {}
     for k, v in values.items():
         f = BY_KEY.get(k)
-        if not f: raise Problem(f"{k} can't be changed here.")
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v: raise Problem(f"{f['name']} needs a number.")
-        if f["type"] == "int":
-            if v != int(v): raise Problem(f"{f['name']} needs a whole number.")
-            v = int(v)
-        if not f["min"] <= v <= f["max"]: raise Problem(f"{f['name']} must be from {f['min']:,} to {f['max']:,}.")
-        out[k] = round(v, 4) if f["type"] == "float" else v
+        if not f: raise Problem(f"{k} isn't a setting this version of llama.cpp knows.")
+        name = f["name"]
+        if f.get("locked"): raise Problem(f"{name} can't be changed here. {f['locked']}")
+        if v is None:
+            if k == "model": raise Problem("The model file can't be left empty.")
+        elif f["type"] in ("bool", "flag"):
+            if not isinstance(v, bool): raise Problem(f"{name} needs to be on or off.")
+            if f["type"] == "flag" and not v: v = None      # no "off" form: leaving it out is off
+        elif f["type"] in ("int", "float"):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) > 1e12: raise Problem(f"{name} needs a number.")
+            if f["type"] == "int":
+                if v != int(v): raise Problem(f"{name} needs a whole number.")
+                v = int(v)
+            else: v = round(v, 6)
+            lo, hi = f.get("min", -1e12), f.get("max", 1e12)
+            if not lo <= v <= hi: raise Problem(f"{name} must be from {lo:,} to {hi:,}.")
+        else:
+            v = v.strip() if isinstance(v, str) else ""
+            if not v or len(v) > 4000: raise Problem(f"{name} needs some text.")
+            if re.search(r"[\x00-\x1f\x7f]", v): raise Problem(f"{name} must fit on one line.")
+            if re.search(r"[;#]", v):
+                raise Problem(f"{name} can't contain ; or #, because llama.cpp ignores everything after them." + (" Use Sampler seq instead." if k == "samplers" else ""))
+            if f["type"] == "choice" and v not in f["choices"]: raise Problem(f"{name} must be one of: {', '.join(f['choices'])}.")
+            if re.fullmatch(r"FNAME|FILE|JINJA_TEMPLATE_FILE", f["hint"]) and k not in NOT_FILES and not (Path(v).is_absolute() and Path(v).is_file()):
+                raise Problem(f"{name}: that file doesn't exist. Use its full path.")
+        out[k] = v
     return out
 
 def edit(text, values):
+    """Change only the lines for these settings. Comments, order and everything else stay."""
     nl = "\r\n" if "\r\n" in text else "\n"
-    for k, v in values.items():
-        v = f"{v:g}" if isinstance(v, float) else str(v)
-        rx = line_re(k)
-        text = rx.sub(lambda m: m[1] + v, text, count=1) if rx.search(text) else text.rstrip() + f"{nl}{k} = {v}{nl}"
-    return text
+    lines, a, b = model_lines(text); left = dict(values); out = []
+    for l in lines[a:b]:
+        m = LINE.match(l); k = ALIAS.get(m[2]) if m else None
+        if k not in values: out.append(l); continue
+        v = values[k]; left.pop(k, None)
+        if v is None: continue
+        if isinstance(v, bool): v = v != (m[2] in NEGATIVE)
+        out.append(m[1] + m[2] + m[3] + as_text(v) + m[5] + m[6])
+    new = [f"{k} = {as_text(v)}{nl}" for k, v in left.items() if v is not None]
+    if new:
+        at = len(out)
+        while at and not out[at - 1].strip(): at -= 1
+        if at and not out[at - 1].endswith("\n"): out[at - 1] += nl
+        elif not at and a and not lines[a - 1].endswith("\n"): lines[a - 1] += nl
+        out[at:at] = new
+    return "".join(lines[:a] + out + lines[b:])
+
+def as_text(v):
+    return ("on" if v else "off") if isinstance(v, bool) else f"{v:g}" if isinstance(v, float) else str(v)
 
 def write_ini(raw):
     tmp = INI.with_suffix(".ini.tmp")
@@ -132,12 +199,14 @@ def usable(text):
     return bool(f and f.exists()) and model_id(text) == model_id(read_ini()[1])
 
 def list_backups():
-    out = []
+    out, now = [], values_of(read_ini()[1])
     dated = lambda p: (m[0] if (m := re.search(r"\d{8}-\d{6}", p.name)) else "", p.name)
     for p in sorted(BACKUPS.glob("models.ini*"), key=dated, reverse=True)[:30]:
         try: text = p.read_bytes().decode("utf-8-sig")
         except (OSError, UnicodeDecodeError): continue
-        out.append(dict(name=p.name, usable=usable(text), values=values_of(text)))
+        then, ok = values_of(text), usable(text)
+        out.append(dict(name=p.name, usable=ok, values={k: then[k] for k in ("n-cpu-moe", "ctx-size", "temp") if k in then},
+                        changes={k: then.get(k) for k in {*now, *then} if now.get(k) != then.get(k)} if ok else {}))
     return out
 
 
@@ -173,7 +242,7 @@ def chat(mid, text, max_tokens, timeout=180, **kw):
 def server_state(mid):
     """off, asleep, loading, ready, busy or failed. Never wakes the model."""
     try:   # Windows takes over 2 seconds to report a closed port, so give up sooner
-        socket.create_connection(("127.0.0.1", 18435), 0.4).close()
+        socket.create_connection(("127.0.0.1", API_PORT), 0.4).close()
         models = get("/models")["data"]
     except Exception: return "off"
     st = next((m.get("status", {}) for m in models if m["id"] == mid), {})
@@ -187,48 +256,67 @@ def server_state(mid):
 
 def stop_server(): ps(f"& '{QWEN / 'stop-qwen4.ps1'}'")
 
+def alive():
+    try: return "llama-server.exe" in run("tasklist", "/FI", "IMAGENAME eq llama-server.exe", "/NH", timeout=10).stdout
+    except Exception: return True
+
 def start_server():
-    r = ps(f"Start-ScheduledTask -TaskName '{TASK}' -ErrorAction Stop")
-    if r.returncode: raise Problem("Windows couldn't start the Qwen4 task.")
-    for _ in range(60):
+    script = QWEN / "start-qwen4.ps1"
+    r = ps(f"Start-ScheduledTask -TaskName '{TASK}' -ErrorAction Stop" if TASK else f"& '{script}' -Port {API_PORT}", timeout=90)
+    if r.returncode and TASK: raise Problem("Windows couldn't start the Qwen4 task.")
+    for i in range(60):
         try: get("/health", 2); return
         except Exception: time.sleep(1)
-    raise Problem("Qwen4 didn't start within a minute.")
+        if i > 5 and i % 3 == 0 and not alive(): break
+    raise Problem("Qwen4 stopped while starting.", detail=why())
+
+def why():
+    """The server log's own words for the last failure."""
+    try: lines = LOG.read_bytes()[-60000:].decode("utf-8", "replace").splitlines()
+    except OSError: return ""
+    bad = [re.sub(r"^[\d.: ]*(\[\d+\])?[\d.: ]*[EW]? ?", "", l).strip() for l in lines if re.search(r"out of memory|invalid|error|failed|not recognized|unable to|exiting", l, re.I)]
+    best = [l for l in bad if re.search(r"out of memory|invalid|not recognized|error while handling|unable to allocate|failed to (open|load|create)", l, re.I)]
+    return (best or bad or [""])[0][:300]
 
 def load_check(mid):
     try: r = chat(mid, "Reply with OK.", 16, reasoning_effort="none")
-    except urllib.error.HTTPError as e: raise Problem(f"The model wouldn't load ({e.code}).")
-    except Exception as e: raise Problem(f"The model didn't answer ({type(e).__name__}).")
+    except urllib.error.HTTPError as e: raise Problem(f"The model wouldn't load (error {e.code}).", detail=why())
+    except Exception as e: raise Problem(f"The model didn't answer ({type(e).__name__}).", detail=why())
     if not r.get("choices"): raise Problem("The model gave no answer.")
 
 
 # ---------- jobs ----------
-def step(s): job["step"] = s
+SAVE, RESTART, CHECK, UNDO = "Back up and save", "Restart Qwen4", "Load the model and check it answers", "Put the old settings back"
 
-def start_job(title, fn):
+def step(s):
+    if s not in job["steps"]: job["steps"] = job["steps"] + [s]
+    job["step"] = s
+
+def start_job(title, fn, steps=(), usual=0):
     with lock:
         if job["running"]: raise Problem("Something else is still running. Wait for it to finish.", 409)
-        job.update(running=True, title=title, step="Starting", result=None)
+        job.update(running=True, title=title, steps=list(steps), step=steps[0] if steps else "", started=time.time(), usual=usual, result=None)
     def go():
         try: res = dict(ok=True, **fn())
-        except Problem as e: res = dict(ok=False, message=str(e))
+        except Problem as e: res = dict(ok=False, message=str(e), **e.more)
         except Exception as e: res = dict(ok=False, message=f"Something went wrong: {type(e).__name__}: {e}")
         job.update(running=False, step="", result=res)
     threading.Thread(target=go).start()
 
 def install(new, old, mid, was_on):
     """Write new settings. If Qwen4 was on, restart it, check the model loads, and go back if not."""
-    step("Backing up"); backup(old); write_ini(new)
+    step(SAVE); backup(old); write_ini(new)
     if not was_on: return dict(message="Saved. Qwen4 is off, so this applies when you turn it on.")
     try:
-        step("Restarting Qwen4"); stop_server(); time.sleep(2); start_server()
-        step("Loading the model, about 20 seconds"); load_check(mid)
+        step(RESTART); stop_server(); time.sleep(2); start_server()
+        step(CHECK); load_check(mid)
     except Exception as e:
-        step("That didn't work. Putting the old settings back")
-        write_ini(old); stop_server(); time.sleep(2)
+        detail = getattr(e, "more", {}).get("detail", "")
+        step(UNDO); write_ini(old); stop_server(); time.sleep(2)
         try: start_server(); load_check(mid)
-        except Exception as e2: raise Problem(f"{e} The old settings are back in the file, but Qwen4 still isn't answering: {e2}")
-        raise Problem(f"{e} Your old settings are back and working.")
+        except Exception as e2:
+            raise Problem(f"{e} The old settings are back in the file, but Qwen4 still isn't answering: {e2}", detail=detail, next="Try Turn off, then Turn on. If that fails, restart the PC.")
+        raise Problem(f"{e} None of your changes were kept. Your old settings are back and working.", detail=detail, next="Change fewer settings at a time to find the one that fails.")
     g = gpu(); free = g and g["total"] - g["used"]
     if free is not None and free < 800:
         return dict(message=f"Saved and working, but only {free} MB of graphics memory is free. Other apps could slow it down.", warn=True)
@@ -242,15 +330,19 @@ def guard(force, expected=None):
     if st in ("busy", "loading") and not force: raise Problem("Qwen4 is in use. Restarting now would cut that off.", 409, busy=True)
     return raw, text, mid, st
 
+def save_steps(st): return dict(steps=[SAVE] if st == "off" else [SAVE, RESTART, CHECK], usual=0 if st == "off" else 30)
+
 def do_apply(b):
     vals = clean(b.get("values"))
     raw, text, mid, st = guard(b.get("force"), b.get("hash"))
-    merged = {**values_of(text), **vals}
-    if merged.get("n-predict", 1 << 30) <= merged.get("reasoning-budget", 0):
+    if not b.get("accept") and (bad := [BY_KEY[k]["name"] for k, v in vals.items() if catalog.risky(k, v)]):
+        raise Problem(f"Confirm the warning for {', '.join(bad)} first.")
+    merged = {**values_of(text), **vals}; longest, think = merged.get("n-predict"), merged.get("reasoning-budget")
+    if isinstance(longest, int) and isinstance(think, int) and 0 <= longest <= think:
         raise Problem("Longest reply must be higher than the thinking limit, or there's no room for an answer.")
     new = (b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b"") + edit(text, vals).encode()
     if new == raw: raise Problem("Nothing has changed.")
-    start_job("Saving settings", lambda: install(new, raw, mid, st != "off"))
+    start_job("Saving settings", lambda: install(new, raw, mid, st != "off"), **save_steps(st))
 
 def do_restore(b):
     p = BACKUPS / Path(str(b.get("name", ""))).name
@@ -259,34 +351,34 @@ def do_restore(b):
     if not usable(new.decode("utf-8-sig")): raise Problem("That backup is for a different model, or its file is gone.")
     raw, _, _, st = guard(b.get("force"))
     if new == raw: raise Problem("That backup is the same as your current settings.")
-    start_job("Restoring settings", lambda: install(new, raw, model_id(new.decode("utf-8-sig")), st != "off"))
+    start_job("Restoring settings", lambda: install(new, raw, model_id(new.decode("utf-8-sig")), st != "off"), **save_steps(st))
 
 def do_power(b):
     if b.get("on"):
-        def on(): step("Starting Qwen4"); start_server(); return dict(message="Qwen4 is on. The model loads with the first message.")
-        start_job("Turning on", on)
+        def on(): start_server(); return dict(message="Qwen4 is on. The model loads with the first message.")
+        start_job("Turning on", on, ["Start Qwen4"], 5)
     else:
         guard(b.get("force"))
-        def off(): step("Turning off"); stop_server(); return dict(message="Qwen4 is off. Hermes can't use it until you turn it on.")
-        start_job("Turning off", off)
+        def off(): stop_server(); return dict(message="Qwen4 is off. Hermes can't use it until you turn it on.")
+        start_job("Turning off", off, ["Stop Qwen4"], 3)
 
 def do_test(_):
     _, _, mid, st = guard(False)
     if st == "off": raise Problem("Turn Qwen4 on first.")
+    names = ["Load the model", "Warm up", "Write, first run", "Write, second run", "Read a long text"]
     def go():
-        step("Loading the model"); load_check(mid)
-        rates, read = [], 0
+        step(names[0]); load_check(mid); rates = []
         for i in (0, 1, 2):   # run 0 warms up: the first one after a load is slower
-            step(f"Writing test {i} of 2" if i else "Warming up")
+            step(names[i + 1])
             t = chat(mid, "Write a Python class for an LRU cache with TTL, with docstrings and a short usage example.", 600, seed=i, reasoning_effort="none")["timings"]
             if i: rates.append(t["predicted_per_second"])
-        step("Reading test")
+        step(names[4])
         notes = f"Run {time.time()}.\n" + "\n".join(f"Note {i}: host h{i*7%991} runs service {i*13%9973} on port {1000+i*17%8999}." for i in range(300))
         read = chat(mid, notes + "\nReply with OK.", 8, reasoning_effort="none")["timings"]["prompt_per_second"]
         g = gpu()
         return dict(message=f"Writes {sum(rates)/2:.0f} and reads {read:,.0f} tokens per second.",
                     speed=dict(write=round(sum(rates) / 2, 1), read=round(read), free=g and g["total"] - g["used"], at=time.strftime("%H:%M"), values=values_of(read_ini()[1])))
-    start_job("Speed test", go)
+    start_job("Speed test", go, names, 30)
 
 def user_presets():
     try: return json.loads(PRESETS.read_text("utf-8"))
@@ -299,18 +391,38 @@ def do_preset(b):
     with lock:
         p = user_presets()
         if b.get("delete"): p.pop(name, None)
-        else: p[name] = dict(about=f"Saved {time.strftime('%d %b %Y')}", values=clean(b.get("values")))
+        else: p[name] = dict(about=f"Saved {time.strftime('%d %b %Y')}", values={k: v for k, v in clean(b.get("values")).items() if BY_KEY[k]["group"] != "Model files" and k != "mmproj"})
         tmp = PRESETS.with_suffix(".tmp"); tmp.write_text(json.dumps(p, indent=2), "utf-8"); os.replace(tmp, PRESETS)
 
 ACTIONS = {"apply": do_apply, "restore": do_restore, "power": do_power, "test": do_test, "preset": do_preset}
 
 def state():
     raw, text = read_ini(); mid = model_id(text)
-    return dict(model=mid, server=server_state(mid), gpu=gpu(), ram=ram(), values=values_of(text), hash=hashlib.sha256(raw).hexdigest(), job=dict(job),
+    return dict(model=mid, server=server_state(mid), gpu=gpu(), ram=ram(), values=values_of(text), hash=hashlib.sha256(raw).hexdigest(),
+                job=dict(job, seconds=round(time.time() - job["started"]) if job["running"] else 0),
                 backups=list_backups(), presets=[dict(name=n, builtin=True, **p) for n, p in BUILTIN.items()] + [dict(name=n, **p) for n, p in user_presets().items()])
+
+def settings_doc():
+    """The settings tables in README.md, one per group."""
+    esc = lambda t: re.sub(r"\s+", " ", str(t)).replace("|", "\\|").replace("<", "&lt;")
+    kinds = {"int": "Whole number", "float": "Number", "bool": "On or off", "flag": "On, or leave out", "text": "Text"}
+    out = []
+    for g in catalog.ORDER:
+        rows = [f for f in FIELDS if f["group"] == g]
+        if not rows: continue
+        out.append(f"<details><summary><b>{g}</b> ({len(rows)})</summary>\n\n| Key | Name in the app | Takes | llama.cpp default | What it does |\n|---|---|---|---|---|")
+        for f in rows:
+            takes = "Not editable" if f.get("locked") else ", ".join(f["choices"]) if f["type"] == "choice" else kinds[f["type"]] + (f", {f['min']:,} to {f['max']:,}" if "max" in f else "")
+            text = f["help"] if len(f["help"]) < 320 else f["help"][:300].rsplit(" ", 1)[0] + " ..."
+            notes = [text] + ([f"**{f['locked']}**"] if f.get("locked") and f["locked"] not in text and not f["locked"].endswith(f["help"]) else []) + ([f"**Warning: {f['risk']}**"] if f.get("risk") else [])
+            out.append(f"| `{f['key']}` | {esc(f['name'])} | {esc(takes)} | {esc(f['default'])[:60]} | {' '.join(map(esc, notes))} |")
+        out.append("\n</details>\n")
+    return "\n".join(out) + "\n"
 
 
 # ---------- web ----------
+PAGE = (HERE / "index.html").read_text("utf-8")   # read once, so an update never mixes a new page with an old running app
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def reply(self, code, body, kind="application/json"):
@@ -327,8 +439,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed(): return
         if self.path == "/":
-            page = (HERE / "index.html").read_text("utf-8")
-            return self.reply(200, page.replace("__TOKEN__", TOKEN).replace("__FIELDS__", json.dumps(FIELDS)), "text/html")
+            return self.reply(200, PAGE.replace("__TOKEN__", TOKEN).replace("__FIELDS__", json.dumps(FIELDS).replace("<", "\\u003c")), "text/html")
         if self.path == "/api/ping": return self.reply(200, {"app": "qwen4-tuner"})
         if self.path == "/api/state":
             try: return self.reply(200, state())
@@ -345,7 +456,7 @@ class Handler(BaseHTTPRequestHandler):
             b = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(b, dict): raise Problem("Unexpected data.")
             fn(b); self.reply(200, {"ok": True})
-        except Problem as e: self.reply(e.code, {"error": str(e), "busy": e.busy})
+        except Problem as e: self.reply(e.code, {"error": str(e), "busy": e.busy, **e.more})
         except ValueError: self.reply(400, {"error": "Unexpected data."})
         except Exception as e: self.reply(500, {"error": f"Something went wrong: {type(e).__name__}"})
 

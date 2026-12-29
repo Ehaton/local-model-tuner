@@ -1,11 +1,11 @@
 """Checks that never touch the real settings or the Qwen4 server. Run: python test_app.py"""
-import json, os, shutil, tempfile, threading, unittest, urllib.error, urllib.request
+import json, os, re, shutil, tempfile, threading, unittest, urllib.error, urllib.request
 from pathlib import Path
 from unittest import mock
 real = Path(__file__).with_name("models.example.ini")
 tmp = Path(tempfile.mkdtemp()); shutil.copy(real, tmp / "models.ini")
-os.environ["QWEN4_DIR"] = str(tmp); os.environ["TUNER_PORT"] = "18448"
-import app
+os.environ["QWEN4_DIR"] = str(tmp); os.environ["TUNER_PORT"] = "18448"; os.environ["QWEN4_PORT"] = "18498"
+import app, catalog
 app.PRESETS = tmp / "presets.json"
 
 def post(path, body, **h):
@@ -31,11 +31,39 @@ class T(unittest.TestCase):
     def test_same_values_change_nothing(self):
         _, t = app.read_ini(); self.assertEqual(app.values_of(app.edit(t, app.values_of(t))), app.values_of(t))
     def test_every_field_and_preset_is_valid(self):
-        self.assertEqual(set(app.values_of(app.read_ini()[1])), set(app.BY_KEY))
+        have = app.values_of(app.read_ini()[1])
+        self.assertLessEqual({f["key"] for f in app.TUNED}, set(have)); self.assertLessEqual({f["key"] for f in app.TUNED}, set(app.BY_KEY))
         for p in app.BUILTIN.values(): app.clean(p["values"])
     def test_bad_input(self):
-        for v in ({"model": 1}, {"parallel": 2}, {"temp": 9}, {"temp": "1\nmodel=x"}, {"n-cpu-moe": 1.5}, {"temp": float("nan")}, {"temp": True}):
+        for v in ({"model": 1}, {"model": None}, {"model": "C:\\none.gguf"}, {"nope": 2}, {"port": "1"}, {"api-key": "x"}, {"samplers": "top_k;top_p"}, {"tags": "a#b"}, {"tags": "a\nmodel=x"}, {"fit": "maybe"}, {"jinja": 1}, {"temp": 9}, {"temp": "1\nmodel=x"}, {"n-cpu-moe": 1.5}, {"temp": float("nan")}, {"temp": True}):
             with self.assertRaises(app.Problem): app.clean(v)
+    def test_every_option_in_the_help_is_listed(self):
+        raw = [l for l in catalog.SNAPSHOT.read_text("utf-8").splitlines() if re.match(r"--?[A-Za-z]", l)]
+        self.assertEqual(len(app.FIELDS), len(raw)); self.assertGreater(len(raw), 250)
+        for l in raw:
+            for name in re.findall(r"(?<![\w-])--([a-z][\w.-]*)", l[:40] if len(l) > 40 and not l[38:40].strip() else l): self.assertIn(name, app.ALIAS)
+        for f in app.FIELDS: self.assertTrue(f["help"] or f.get("locked"), f["key"]); self.assertIn(f["group"], catalog.ORDER)
+    def test_every_editable_setting_survives_a_round_trip(self):
+        def sample(f): return {"bool": False, "flag": True, "int": f.get("min", 3), "float": 0.5}.get(f["type"]) if f["type"] in ("bool", "flag", "int", "float") else f["choices"][-1] if f["type"] == "choice" else "x y=z"
+        want = {f["key"]: sample(f) for f in app.FIELDS if not f.get("locked")}
+        self.assertEqual(app.values_of(app.edit("[m]\n", want)), want)
+        self.assertEqual(app.edit(app.edit("[m]\n", want), dict.fromkeys(want)), "[m]\n")
+    def test_other_names_and_sections(self):
+        t = "[*]\ntemp = 0.1\n[m]\nc = 4096 ; short name\nno-warmup = true\nLLAMA_ARG_TOP_K = 5\n\n[other]\ntemp = 0.2\n"
+        self.assertEqual(app.values_of(t), {"ctx-size": 4096, "warmup": False, "top-k": 5}); self.assertEqual(app.model_id(t), "m")
+        n = app.edit(t, {"ctx-size": 8192, "warmup": True, "top-k": None, "temp": 0.7})
+        self.assertEqual(n, "[*]\ntemp = 0.1\n[m]\nc = 8192 ; short name\nno-warmup = off\ntemp = 0.7\n\n[other]\ntemp = 0.2\n")
+    def test_warnings_must_be_confirmed(self):
+        for v in ({"parallel": 2}, {"tools": "all"}, {"cors-origins": None}, {"hf-repo": "a/b"}):
+            with mock.patch.object(app, "server_state", return_value="off"):
+                c, b = post("apply", {"values": v}); self.assertEqual(c, 400); self.assertIn("Confirm", b["error"])
+        with mock.patch.object(app, "server_state", return_value="off"): self.assertEqual(post("apply", {"values": {"parallel": 2}, "accept": True})[0], 200); self.wait()
+        self.assertFalse(catalog.risky("parallel", 1) or catalog.risky("cors-origins", "localhost") or catalog.risky("tools", None))
+    def test_readme_tables_are_current(self):
+        with mock.patch.object(app, "FIELDS", app.build_fields(None)[0]): doc = app.settings_doc()
+        self.assertIn(doc, Path(app.HERE / "README.md").read_text("utf-8"), "Run: python catalog.py")
+    def test_reason_comes_from_the_log(self):
+        app.LOG.write_text("0.1 I loading\n0.2 E error while handling argument \"--x\": bad\n", "utf-8"); self.assertIn("handling argument", app.why())
     def test_access(self):
         self.assertEqual(post("apply", {}, **{"X-Token": "wrong"})[0], 403)
         self.assertEqual(post("apply", {}, Host="evil.example")[0], 403)
@@ -59,5 +87,5 @@ class T(unittest.TestCase):
             if len(calls) == 1: raise app.Problem("The model wouldn't load.")
         with mock.patch.multiple(app, server_state=lambda m: "ready", stop_server=lambda: None, start_server=lambda: None, load_check=load), mock.patch("app.time.sleep"):
             post("apply", {"values": {"n-cpu-moe": 0}}); r = self.wait()
-        self.assertFalse(r["ok"]); self.assertIn("back and working", r["message"]); self.assertEqual(app.INI.read_bytes(), before)
+        self.assertFalse(r["ok"]); self.assertIn("back and working", r["message"]); self.assertTrue(r["next"]); self.assertEqual(app.job["steps"][-1], app.UNDO); self.assertEqual(app.INI.read_bytes(), before)
 if __name__ == "__main__": unittest.main()
