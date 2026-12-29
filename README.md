@@ -37,6 +37,20 @@ It expects a `qwen4` folder with:
 
 After updating the app, close its window and wait about 4 minutes before opening it again, or the old version answers.
 
+## In Hermes
+The same page can sit inside the Hermes desktop app, with its own sidebar button.
+
+1. Run `powershell -ExecutionPolicy Bypass -File install-hermes-plugin.ps1`.
+2. In Hermes, open Capabilities, then Plugins, and turn on Qwen4 Settings.
+
+- It uses Hermes' colours, and falls back to its own where a theme would be hard to read.
+- Opening the page starts the app if needed. The desktop shortcut still works, and both show the same thing.
+- It works from Odin, the main agent. Other agents show a message instead.
+- **Agents get no tools from it.** Only you can change settings.
+- The page runs in a sealed frame without network access. `plugin_api.py` passes on only the app's own requests and keeps its access token.
+
+After changing `hermes-plugin`, run the script again. A changed `plugin_api.py` needs Hermes to be restarted.
+
 ## How it works
 
 ```mermaid
@@ -97,6 +111,7 @@ Ideas and rules came from these. No code was copied:
 | `app.py` | Local web server, `models.ini` edits, backups, restarts. `TUNED` holds the friendlier names, advice and safe ranges |
 | `catalog.py` | Turns `llama-server --help` into the list of settings: types, groups, warnings, and what can't be edited |
 | `index.html` | The page |
+| `hermes-plugin`, `install-hermes-plugin.ps1` | The Hermes page, its small backend, and the script that installs both |
 | `llama-help.txt` | A copy of the help text, used by the tests and when the engine can't be read |
 | `test_app.py` | Checks, on a copy of `models.example.ini`. They never touch Qwen4 |
 

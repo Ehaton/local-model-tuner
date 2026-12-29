@@ -1,5 +1,6 @@
 """Checks that never touch the real settings or the Qwen4 server. Run: python test_app.py"""
-import json, os, re, shutil, tempfile, threading, unittest, urllib.error, urllib.request
+import importlib.util, json, os, re, shutil, tempfile, threading, unittest, urllib.error, urllib.request
+import sys
 from pathlib import Path
 from unittest import mock
 real = Path(__file__).with_name("models.example.ini")
@@ -64,6 +65,21 @@ class T(unittest.TestCase):
         self.assertIn(doc, Path(app.HERE / "README.md").read_text("utf-8"), "Run: python catalog.py")
     def test_reason_comes_from_the_log(self):
         app.LOG.write_text("0.1 I loading\n0.2 E error while handling argument \"--x\": bad\n", "utf-8"); self.assertIn("handling argument", app.why())
+    def test_hermes_backend(self):
+        class Router:
+            get = post = lambda self, path: (lambda f: f)
+        with mock.patch.dict(sys.modules, {"fastapi": mock.Mock(APIRouter=Router)}):
+            spec = importlib.util.spec_from_file_location("plugin_api", app.HERE / "hermes-plugin/dashboard/plugin_api.py"); api = importlib.util.module_from_spec(spec); spec.loader.exec_module(api)
+        api.URL = f"http://127.0.0.1:{app.PORT}"
+        html = api.page()["html"]
+        self.assertNotIn(app.TOKEN, html); self.assertIn('const TOKEN=""', html); self.assertIn("Content-Security-Policy", html)
+        self.assertEqual(api.state()["d"]["model"], app.model_id(app.read_ini()[1]))
+        self.assertEqual(api.action("nope", {}), {"ok": False, "d": {"error": "Not found."}})
+        api._token = "from-before-a-restart"; r = api.action("apply", {"values": {"temp": 9}})
+        self.assertFalse(r["ok"]); self.assertNotIn("out of date", r["d"]["error"]); self.assertEqual(api._token, app.TOKEN)
+        api.URL = "http://127.0.0.1:9"; api.HERE = Path(app.QWEN)
+        self.assertIn("install-hermes-plugin.ps1", api.state()["lost"])
+        self.assertFalse({k for k in api.KEEP if "KEY" in k or "TOKEN" in k or k.startswith(("HERMES", "PYTHON"))})
     def test_access(self):
         self.assertEqual(post("apply", {}, **{"X-Token": "wrong"})[0], 403)
         self.assertEqual(post("apply", {}, Host="evil.example")[0], 403)

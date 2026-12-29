@@ -1,0 +1,10 @@
+name: "qwen4-settings"
+version: "1.0.0"
+description: "Change the settings of the local Qwen4 model from a page in Hermes. Gives agents no tools."
+author: "cfiaschetti"
+manifest_version: 1
+kind: "standalone"
+provides_tools: []
+provides_hooks: []
+provides_middleware: []
+requires_env: []

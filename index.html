@@ -3,13 +3,13 @@
 <title>Qwen4 Settings</title>
 <style>
 :root{color-scheme:light dark;
-  --bg:#eef1f0;--card:#fbfcfb;--ink:#17211f;--soft:#52625e;--line:#d3dbd8;--accent:#0b6e5b;--on:#fff;--tint:#d9ebe6;--warn:#7d4800;--warnbg:#fbecd3;--bad:#a92a24;--badbg:#fae1df;--track:#dbe2e0;--veil:#0f1a1766;--shade:#0f1a1726;
+  --bg:light-dark(#eef1f0,#111716);--card:light-dark(#fbfcfb,#1a2220);--ink:light-dark(#17211f,#e6eeeb);--soft:light-dark(#52625e,#9db0aa);--line:light-dark(#d3dbd8,#2f3b38);--accent:light-dark(#0b6e5b,#5fcfb4);--on:light-dark(#fff,#08211b);--tint:light-dark(#d9ebe6,#1f3a34);--warn:light-dark(#7d4800,#f0b866);--warnbg:light-dark(#fbecd3,#3a2c14);--bad:light-dark(#a92a24,#ff9d95);--badbg:light-dark(#fae1df,#421f1d);--track:light-dark(#dbe2e0,#2c3835);--veil:light-dark(#0f1a1766,#040807a6);--shade:light-dark(#0f1a1726,#00000080);
   --text:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--display:"Segoe UI Variable Display","Segoe UI",sans-serif;--mono:"Cascadia Mono",Consolas,monospace;
   --r:8px;--press:.1s;--fast:.16s;--in:.25s;--ease:cubic-bezier(.22,1,.36,1)}
-@media(prefers-color-scheme:dark){:root{--bg:#111716;--card:#1a2220;--ink:#e6eeeb;--soft:#9db0aa;--line:#2f3b38;--accent:#5fcfb4;--on:#08211b;--tint:#1f3a34;--warn:#f0b866;--warnbg:#3a2c14;--bad:#ff9d95;--badbg:#421f1d;--track:#2c3835;--veil:#040807a6;--shade:#00000080}}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html,body{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--text);padding-bottom:120px}
+.hosted body{background:none}.still *{transition:none!important}
 .wrap{max-width:1040px;margin:0 auto;padding:24px 20px}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-bottom:18px}
 h1{font:600 26px/1.2 var(--display);margin:0}
@@ -140,6 +140,26 @@ dialog ul{margin:0 0 14px;padding-left:20px}
 const TOKEN="__TOKEN__",FIELDS=__FIELDS__,BY=Object.fromEntries(FIELDS.map(f=>[f.key,f])),$=id=>document.getElementById(id),LAYER_MB=520;
 let sending=false,S=null,draft={},retry=null,wasRunning=false,speeds=[],listKey="",allBackups=false,confirmFn=null;
 try{speeds=JSON.parse(localStorage.speeds||"[]")}catch{}
+
+// Inside Hermes the page runs in a sealed frame: every request goes through the plugin, which also supplies the colours.
+const HOSTED=window.parent!==window,waiting=new Map();let calls=0,kept="",begin;const begun=new Promise(r=>begin=r);
+const tell=m=>window.parent.postMessage({qwen4:1,...m},"*"),GONE=HOSTED?"Lost touch with Hermes. This keeps trying.":"The app has closed. Open it again from the desktop.";
+async function call(path,body){
+  if(!HOSTED){const r=await fetch("/api/"+path,body?{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(body)}:{cache:"no-store"});return{ok:r.ok,d:await r.json()}}
+  return new Promise((yes,no)=>{const id=++calls,t=setTimeout(()=>{waiting.delete(id);no(new TypeError("timeout"))},40000);waiting.set(id,m=>{clearTimeout(t);m.lost?no(m.lost===true?new TypeError("lost"):Error(m.lost)):yes({ok:m.ok,d:m.d})});tell({type:"call",id,path,body})})}
+function keep(){if(!HOSTED)return;const k=JSON.stringify({speeds,draft});if(k!==kept){kept=k;tell({type:"keep",keep:{speeds,draft}})}}
+function lum(c){const a=c.match(/[\d.]+/g).slice(0,3).map(x=>(x/=255)<=.03928?x/12.92:((x+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]}
+const contrast=(a,b)=>{const[x,y]=[lum(a),lum(b)].sort((p,q)=>q-p);return(x+.05)/(y+.05)};
+function paintTheme(t){const st=document.documentElement.style,own=["card","bg","ink","soft","line","track","accent","on","tint"];own.forEach(k=>st.removeProperty("--"+k));st.colorScheme=t.scheme;
+  const c=t.colors||{};if(!c.card||!c.ink||contrast(c.ink,c.card)<7)return;   // unreadable or unknown: keep our own colours
+  for(const k of["card","bg","ink","line"])if(c[k])st.setProperty("--"+k,c[k]);
+  st.setProperty("--track",`color-mix(in srgb,${c.ink} 14%,${c.card})`);
+  st.setProperty("--soft",c.soft&&contrast(c.soft,c.card)>=4.5?c.soft:`color-mix(in srgb,${c.ink} 78%,${c.card})`);
+  if(c.accent&&contrast(c.accent,c.card)>=4.5){st.setProperty("--accent",c.accent);st.setProperty("--on",contrast(c.accent,"0 0 0")>contrast(c.accent,"255 255 255")?"#000":"#fff");st.setProperty("--tint",`color-mix(in srgb,${c.accent} 14%,${c.card})`)}}
+if(HOSTED){document.documentElement.classList.add("hosted");addEventListener("message",e=>{if(e.source!==window.parent||!e.data||e.data.qwen4!==1)return;const m=e.data;
+  if(m.type==="reply"){const f=waiting.get(m.id);waiting.delete(m.id);if(f)f(m)}
+  if(m.theme){const h=document.documentElement;h.classList.add("still");paintTheme(m.theme);h.offsetHeight;h.classList.remove("still")}   // colours switch at once, not one button at a time
+  if(m.type==="init"){if(m.keep){speeds=m.keep.speeds||[];draft=m.keep.draft||{}}begin()}});tell({type:"ready"})}else begin();
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
 const aria=(e,o)=>{for(const k in o)e.setAttribute("aria-"+k,o[k]);return e};
 const isNum=f=>f.type==="int"||f.type==="float",isBool=f=>f.type==="bool"||f.type==="flag";
@@ -211,7 +231,7 @@ function roll(e,t){if(e.dataset.t===t)return;const first=!e.dataset.t;e.dataset.
 function clash(){const a=val("n-predict"),b=val("reasoning-budget");return typeof a==="number"&&typeof b==="number"&&a>=0&&a<=b?"Longest reply must be higher than the thinking limit.":""}
 function memory(){const d=(cur("n-cpu-moe")??0)-(val("n-cpu-moe")??0),loaded=S.server==="ready"||S.server==="busy";return{loaded,next:S.gpu&&loaded&&d?S.gpu.used+d*LAYER_MB:null}}
 
-function paint(){
+function paint(){keep();
   if(!S)return;const run=S.job.running||sending,c=changes(),bad=c.filter(f=>problem(f,draft[f.key]));
   for(const f of FIELDS){if(!f.in)continue;const v=val(f.key),p=f.key in draft?problem(f,v):"";
     f.err.textContent=p;f.err.hidden=!p;f.row.classList.toggle("changed",f.key in draft);f.clear.hidden=v===null;
@@ -276,19 +296,19 @@ function review(to,title,verb,fn){
 function note(t,kind="",{next="",detail="",action=null}={}){$("noteText").textContent=t;$("noteNext").textContent=next;$("noteLog").textContent=detail?"Server log: "+detail:"";$("noteNext").hidden=!next;$("noteLog").hidden=!detail;$("note").className="note "+kind;$("note").hidden=!t;retry=action;$("noteBtn").textContent=action?"Restart anyway":"Dismiss";if(t)$("note").scrollIntoView({block:"nearest"})}
 $("noteBtn").onclick=()=>{const r=retry;note("");if(r)r()};
 async function refresh(){
-  try{const r=await fetch("/api/state",{cache:"no-store"}),d=await r.json();if(!r.ok)throw Error(d.error);const old=S;S=d;if(old)S.presets.forEach((p,i)=>{const o=old.presets[i];if(o&&o.name===p.name){p.box=o.box;p.tag=o.tag}});
+  try{const r=await call("state"),d=r.d;if(!r.ok)throw Error(d.error);const old=S;S=d;if(old)S.presets.forEach((p,i)=>{const o=old.presets[i];if(o&&o.name===p.name){p.box=o.box;p.tag=o.tag}});
     if(!S.job.running)for(const k in draft)if(draft[k]===cur(k))delete draft[k];   // mid-save the file briefly matches, even if the save then fails
-    if(wasRunning&&!S.job.running&&S.job.result){const x=S.job.result;if(x.speed){speeds=[x.speed,...speeds].slice(0,6);localStorage.speeds=JSON.stringify(speeds);listKey=""}note(x.message,x.ok?(x.warn?"warn":""):"bad",x)}
+    if(wasRunning&&!S.job.running&&S.job.result){const x=S.job.result;if(x.speed){speeds=[x.speed,...speeds].slice(0,6);if(!HOSTED)localStorage.speeds=JSON.stringify(speeds);listKey=""}note(x.message,x.ok?(x.warn?"warn":""):"bad",x)}
     wasRunning=S.job.running;const k=JSON.stringify([S.backups,S.presets.map(p=>[p.name,p.values])]);if(k!==listKey){listKey=k;lists()}
     if(!old)filter();else paint();if($("noteText").dataset.lost){delete $("noteText").dataset.lost;note("")}}
-  catch(e){note(e instanceof TypeError?"The app has closed. Open it again from the desktop.":e.message,"bad");$("noteText").dataset.lost="1"}}
+  catch(e){note(e instanceof TypeError?GONE:e.message,"bad");$("noteText").dataset.lost="1"}}
 async function send(path,body={}){
-  if(sending)return false;sending=true;note("");paint();try{const r=await fetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(body)}),d=await r.json();
+  if(sending)return false;sending=true;note("");paint();try{const r=await call(path,body),d=r.d;
     sending=false;if(!r.ok){note(d.error,"bad",{...d,action:d.busy?()=>send(path,{...body,force:true}):null});await refresh();return false}
     if(path!=="preset")wasRunning=true;await refresh();return true}
-  catch{sending=false;paint();note("The app has closed. Open it again from the desktop.","bad");return false}}
+  catch{sending=false;paint();note(GONE,"bad");return false}}
 $("review").onclick=()=>review({...draft},"Review changes","Save",x=>send("apply",{values:{...draft},hash:S.hash,...x}));
 $("discard").onclick=()=>{draft={};filter()};$("test").onclick=()=>send("test");$("power").onclick=()=>send("power",{on:S.server==="off"});
 $("presetForm").onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(Object.entries({...S.values,...draft}).filter(([,x])=>x!==null));if(await send("preset",{name:$("presetName").value,values:v}))$("presetName").value=""};
-(async function loop(){await refresh();setTimeout(loop,S&&S.job.running?1000:3000)})();
+(async function loop(){await begun;await refresh();setTimeout(loop,S&&S.job.running?1000:3000)})();
 </script></body></html>
