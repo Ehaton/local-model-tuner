@@ -421,6 +421,11 @@ def settings_doc():
 
 
 # ---------- web ----------
+def build():
+    """Changes whenever the app's files do, so a newer copy can tell that an older one is running."""
+    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("app.py", "catalog.py", "index.html"))).hexdigest()[:16]
+BUILD = build()
+quitting = threading.Event()
 PAGE = (HERE / "index.html").read_text("utf-8")   # read once, so an update never mixes a new page with an old running app
 
 class Handler(BaseHTTPRequestHandler):
@@ -433,14 +438,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(data)
     def allowed(self):
         # The Host check stops a website from reaching this app through a trick DNS name.
-        global last_seen
+        global last_seen   # a ping only asks, so it doesn't keep the app open
         if self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"): self.reply(403, {"error": "Not allowed."}); return False
-        last_seen = time.time(); return True
+        if self.path != "/api/ping": last_seen = time.time()
+        return True
     def do_GET(self):
         if not self.allowed(): return
         if self.path == "/":
             return self.reply(200, PAGE.replace("__TOKEN__", TOKEN).replace("__FIELDS__", json.dumps(FIELDS).replace("<", "\\u003c")), "text/html")
-        if self.path == "/api/ping": return self.reply(200, {"app": "qwen4-tuner"})
+        if self.path == "/api/ping": return self.reply(200, {"app": "qwen4-tuner", "build": BUILD})
         if self.path == "/api/state":
             try: return self.reply(200, state())
             except Exception as e: return self.reply(500, {"error": f"Couldn't read the settings: {e}"})
@@ -448,6 +454,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed(): return
         if not secrets.compare_digest(self.headers.get("X-Token", "").encode(), TOKEN.encode()): return self.reply(403, {"error": "This window is out of date. Close it and open the app again."})
+        if self.path == "/api/quit":
+            with lock:
+                if job["running"]: return self.reply(409, {"error": "Busy."})
+                quitting.set()
+            return self.reply(200, {"ok": True})
         fn = ACTIONS.get(self.path.removeprefix("/api/"))
         if not fn: return self.reply(404, {"error": "Not found."})
         try:
@@ -471,14 +482,34 @@ def open_window():
         if edge.exists(): subprocess.Popen([str(edge), f"--app={url}", "--window-size=1080,900"]); return
     os.startfile(url)
 
+def replace_older():
+    """Close a running copy that has older files. False if it's current, busy, or too old to be asked."""
+    ask = urllib.request.build_opener(urllib.request.ProxyHandler({})).open; url = f"http://127.0.0.1:{PORT}/"
+    try:
+        old = json.loads(ask(url + "api/ping", timeout=3).read())
+        if old.get("app") != "qwen4-tuner" or old.get("build", BUILD) == BUILD: return False
+        token = re.search(r'const TOKEN="([^"]+)"', ask(url, timeout=5).read().decode("utf-8")).group(1)
+        ask(urllib.request.Request(url + "api/quit", b"{}", {"X-Token": token}), timeout=5).read(); return True
+    except (OSError, ValueError, AttributeError): return False
+
+def serve():
+    try: return Server(("127.0.0.1", PORT), Handler)
+    except OSError:
+        if not replace_older(): return None
+    for _ in range(40):
+        time.sleep(0.25)
+        try: return Server(("127.0.0.1", PORT), Handler)
+        except OSError: pass
+
 def main():
     show = "--no-window" not in sys.argv
-    try: srv = Server(("127.0.0.1", PORT), Handler)
-    except OSError:
+    srv = serve()
+    if not srv:
         if show: open_window()   # already running
         return
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     if show: open_window()
-    while job["running"] or time.time() - last_seen < IDLE_EXIT: time.sleep(2)
+    while job["running"] or (time.time() - last_seen < IDLE_EXIT and not quitting.wait(2)): time.sleep(0.2)
+    srv.shutdown(); srv.server_close()
 
 if __name__ == "__main__": main()

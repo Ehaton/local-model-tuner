@@ -71,15 +71,23 @@ class T(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"fastapi": mock.Mock(APIRouter=Router)}):
             spec = importlib.util.spec_from_file_location("plugin_api", app.HERE / "hermes-plugin/dashboard/plugin_api.py"); api = importlib.util.module_from_spec(spec); spec.loader.exec_module(api)
         api.URL = f"http://127.0.0.1:{app.PORT}"
+        api.HERE = Path(app.QWEN); (api.HERE / "app.json").write_text(json.dumps({"app": str(app.HERE / "app.py"), "python": sys.executable}))
         html = api.page()["html"]
         self.assertNotIn(app.TOKEN, html); self.assertIn('const TOKEN=""', html); self.assertIn("Content-Security-Policy", html)
         self.assertEqual(api.state()["d"]["model"], app.model_id(app.read_ini()[1]))
         self.assertEqual(api.action("nope", {}), {"ok": False, "d": {"error": "Not found."}})
         api._token = "from-before-a-restart"; r = api.action("apply", {"values": {"temp": 9}})
         self.assertFalse(r["ok"]); self.assertNotIn("out of date", r["d"]["error"]); self.assertEqual(api._token, app.TOKEN)
-        api.URL = "http://127.0.0.1:9"; api.HERE = Path(app.QWEN)
+        self.assertEqual(api._running(), app.build())
+        api.URL = "http://127.0.0.1:9"; api.HERE = Path(app.QWEN) / "nowhere"
         self.assertIn("install-hermes-plugin.ps1", api.state()["lost"])
         self.assertFalse({k for k in api.KEEP if "KEY" in k or "TOKEN" in k or k.startswith(("HERMES", "PYTHON"))})
+    def test_a_newer_copy_replaces_an_older_one(self):
+        self.assertFalse(app.replace_older(), "same files, so it stays")
+        with mock.patch.object(app, "BUILD", "newer"), mock.patch.object(app.Handler, "do_GET", lambda h: h.reply(200, {"app": "qwen4-tuner", "build": "older"}) if h.path == "/api/ping" else h.reply(200, f'const TOKEN="{app.TOKEN}"', "text/html")):
+            with mock.patch.dict(app.job, running=True): self.assertFalse(app.replace_older(), "busy, so it stays"); self.assertFalse(app.quitting.is_set())
+            self.assertTrue(app.replace_older()); self.assertTrue(app.quitting.is_set()); app.quitting.clear()
+        self.assertEqual(post("quit", {}, **{"X-Token": "wrong"})[0], 403); self.assertFalse(app.quitting.is_set())
     def test_access(self):
         self.assertEqual(post("apply", {}, **{"X-Token": "wrong"})[0], 403)
         self.assertEqual(post("apply", {}, Host="evil.example")[0], 403)

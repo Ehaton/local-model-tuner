@@ -3,7 +3,7 @@
 The app stays the only thing that edits models.ini, so the desktop window and Hermes can't disagree.
 install-hermes-plugin.ps1 writes app.json, which says where the app and Python are.
 """
-import json, os, re, subprocess, threading, time, urllib.error, urllib.request
+import hashlib, json, os, re, subprocess, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 from fastapi import APIRouter
@@ -30,28 +30,34 @@ def _get(path, timeout=20):
     with _open(URL + path, timeout=timeout) as r: return r.read().decode("utf-8")
 
 def _running():
-    try: name = json.loads(_get("/api/ping", 3)).get("app")
+    """The running app's build, or None."""
+    build = ""
+    try: d = json.loads(_get("/api/ping", 3)); name, build = d.get("app"), d.get("build", "")
     except urllib.error.HTTPError: name = None
     except (OSError, ValueError, AttributeError) as e:
-        if isinstance(e, OSError): return False
+        if isinstance(e, OSError): return None
         name = None
     if name != "qwen4-tuner": raise Trouble(f"Another program is using port {PORT}, so Qwen4 Settings can't start.")
-    return True
+    return build
 
-def _ensure():
-    if _running(): return
+def _ensure(newest=False):
+    """Start the app if it isn't running. With newest, also swap an older copy for the current files; app.py does that itself."""
+    if _running() is not None and not newest: return
     with _lock:
-        if _running(): return
         try: where = json.loads((HERE / "app.json").read_text("utf-8-sig"))
         except (OSError, ValueError): raise Trouble("The plugin doesn't know where the app is. Run install-hermes-plugin.ps1 again.")
         app, python = Path(where.get("app", "")), Path(where.get("python", ""))
         if not app.is_file() or not python.is_file(): raise Trouble("The Qwen4 Settings app or Python has moved. Run install-hermes-plugin.ps1 again.")
+        now = hashlib.sha256(b"".join((app.parent / f).read_bytes() for f in ("app.py", "catalog.py", "index.html"))).hexdigest()[:16]
+        old = _running()
+        if old is not None and (old == now or not newest): return
         subprocess.Popen([str(python), str(app), "--no-window"], cwd=str(app.parent), env={k: v for k, v in os.environ.items() if k.upper() in KEEP}, close_fds=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         for _ in range(40):
             time.sleep(0.25)
-            if _running(): return
-        raise Trouble("The Qwen4 Settings app didn't start.")
+            if _running() == now: return
+        if _running() is None: raise Trouble("The Qwen4 Settings app didn't start.")
+        raise Trouble("An older Qwen4 Settings is still running. If it's saving something, let it finish. It closes by itself within about 4 minutes, and this page then opens.")
 
 def _page():
     """The app's own page, without its token: that stays here."""
@@ -61,9 +67,9 @@ def _page():
     _token = m.group(1)
     return html.replace(m.group(0), MARK + '"', 1).replace('<meta charset="utf-8">', '<meta charset="utf-8">' + CSP, 1)
 
-def _answer(fn):
+def _answer(fn, newest=False):
     """Always a normal reply, because Hermes keeps only the text of a failed one."""
-    try: _ensure(); return fn()
+    try: _ensure(newest); return fn()
     except Trouble as e: return {"lost": str(e)}
     except (OSError, ValueError): return {"lost": "Couldn't reach the Qwen4 Settings app."}
 
@@ -71,10 +77,8 @@ def _answer(fn):
 @router.get("/page")
 def page():
     def go():
-        html = _page()
-        if "HOSTED" not in html: raise Trouble("An older Qwen4 Settings is still open. Close its window, wait about 4 minutes, then try again.")
-        return {"html": html}
-    return _answer(go)
+        return {"html": _page()}
+    return _answer(go, newest=True)
 
 @router.get("/state")
 def state():

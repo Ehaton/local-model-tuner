@@ -18,13 +18,11 @@ function readTheme(el) {
   const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
   const probe = document.createElement('i')
   el.append(probe)
-  const layers = []
-  for (let n = el; n; n = n.parentElement) layers.unshift(getComputedStyle(n).backgroundColor)
   const flat = list => {
     pen.clearRect(0, 0, 1, 1)
     for (const c of list) { pen.fillStyle = c; pen.fillRect(0, 0, 1, 1) }
     const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data
-    return a === 255 ? `rgb(${r} ${g} ${b})` : ''
+    return a ? `rgb(${r} ${g} ${b})` : ''
   }
   const css = getComputedStyle(el)
   const value = name => {
@@ -32,15 +30,18 @@ function readTheme(el) {
     probe.style.color = `var(${name})`
     return getComputedStyle(probe).color
   }
+  // See-through themes: judge colours on a plain dark or light base, picked from the text colour.
+  const text = flat([value(COLORS.ink)]).match(/\d+/g)
+  const dark = text ? text.reduce((sum, x) => sum + Number(x), 0) > 382 : matchMedia('(prefers-color-scheme: dark)').matches
+  const layers = [dark ? 'rgb(32 32 34)' : 'rgb(255 255 255)']
+  for (let n = el, under = []; n; n = n.parentElement) { under.unshift(getComputedStyle(n).backgroundColor); if (!n.parentElement) layers.push(...under) }
   const card = value(COLORS.card)
   const colors = {}
   for (const [k, name] of Object.entries(COLORS)) {
     const c = value(name)
     if (c) colors[k] = flat(k === 'card' ? [...layers, c] : [...layers, card || 'transparent', c])
   }
-  const ink = (colors.ink || '').match(/\d+/g)
   probe.remove()
-  const dark = ink ? ink.reduce((sum, x) => sum + Number(x), 0) > 382 : matchMedia('(prefers-color-scheme: dark)').matches
   return { scheme: dark ? 'dark' : 'light', colors }
 }
 
@@ -57,9 +58,8 @@ function Page({ ctx }) {
 
   useEffect(() => {
     let live = true
-    setError('')
     ctx.rest('/page', { timeoutMs: 30000 }).then(
-      r => { if (live) r.html ? setHtml(r.html) : setError(r.lost || 'Something went wrong.') },
+      r => { if (live) r.html ? (setError(''), setHtml(r.html)) : setError(r.lost || 'Something went wrong.') },
       e => { if (live) setError(explain(e)) }
     )
     return () => { live = false }
@@ -106,6 +106,12 @@ function Page({ ctx }) {
       clearTimeout(timer)
     }
   }, [ctx, html])
+
+  useEffect(() => { // clears by itself once the cause is gone
+    if (!error) return undefined
+    const again = setTimeout(() => setAttempt(n => n + 1), 15000)
+    return () => clearTimeout(again)
+  }, [error, attempt])
 
   if (error) {
     return jsxs('div', {

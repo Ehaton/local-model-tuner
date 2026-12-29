@@ -35,7 +35,7 @@ It expects a `qwen4` folder with:
 | `server.log` | Read after a failed save, to say why |
 | Scheduled task `Qwen4 for Hermes` | Runs the start script |
 
-After updating the app, close its window and wait about 4 minutes before opening it again, or the old version answers.
+After updating the app, just open it again: a new copy replaces an older one that's still running. An app window that was already open then asks to be reopened.
 
 ## In Hermes
 The same page can sit inside the Hermes desktop app, with its own sidebar button.
@@ -117,7 +117,7 @@ Ideas and rules came from these. No code was copied:
 
 - Run the checks: `python test_app.py`
 - After a llama.cpp update, refresh the copy and the tables below: `python catalog.py --snapshot %USERPROFILE%\qwen4\engine\llama-server.exe`
-- Changes to any file need the app to be reopened.
+- Changes to any file take effect the next time the app or the Hermes page is opened.
 
 To try it without touching the real server, point these at a copy:
 
