@@ -114,7 +114,7 @@ dialog ul{margin:0 0 14px;padding-left:20px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 </style></head><body>
 <div class="wrap">
-<header><h1>Qwen4 Settings</h1><span class="state" id="state" role="status"><span class="dot"></span><span id="stateText">Checking</span></span><span class="grow"></span><button id="power" disabled>Turn off</button></header>
+<header><h1>Qwen4 Settings</h1><span class="soft small" id="engine"></span><span class="state" id="state" role="status"><span class="dot"></span><span id="stateText">Checking</span></span><span class="grow"></span><button id="power" disabled>Turn off</button></header>
 <div id="note" class="note" role="alert" hidden><div><p id="noteText"></p><p id="noteNext" class="small"></p><code id="noteLog"></code></div><button id="noteBtn" class="link">Dismiss</button></div>
 <section class="card" aria-label="Graphics memory"><div class="top"><h2>Graphics memory</h2><strong id="memNow">–</strong></div>
 <div class="bar"><div class="fill" id="fill"></div><div class="mark" id="mark" hidden></div></div>
@@ -131,13 +131,13 @@ dialog ul{margin:0 0 14px;padding-left:20px}
 <div id="groups"></div><p id="none" class="soft" hidden>No settings match.</p></section>
 
 <div class="pair"><section class="card"><h2>Speed test</h2><p class="soft small" style="margin:2px 0 10px">Takes about 30 seconds and uses your saved settings.</p><button id="test">Run test</button>
-<table id="speeds" hidden style="margin-top:12px"><thead><tr><th>Time</th><th>RAM layers</th><th>Writes/s</th><th>Reads/s</th></tr></thead><tbody></tbody></table></section>
+<table id="speeds" hidden style="margin-top:12px"><thead><tr><th>Time</th><th id="extraCol"></th><th>Writes/s</th><th>Reads/s</th></tr></thead><tbody></tbody></table></section>
 <section class="card"><h2>Earlier settings</h2><p class="soft small" style="margin:2px 0 4px">A copy is kept each time you save.</p><div id="backups"></div><button class="link" id="moreBackups" hidden></button></section></div>
 </div>
 <div class="dock" id="dock" hidden><div class="wrap"><div class="list" id="dockText" role="status"></div><ol class="steps" id="steps" hidden></ol><span class="soft small num" id="clock" hidden></span><button id="discard">Discard</button><button class="main" id="review">Review changes</button></div></div>
 <dialog id="dlg" aria-labelledby="dlgTitle"><h2 id="dlgTitle"></h2><div id="dlgBody"></div><div class="acts"><button id="dlgNo">Cancel</button><button class="main" id="dlgYes">Save</button></div></dialog>
 <script>
-const TOKEN="__TOKEN__",FIELDS=__FIELDS__,BY=Object.fromEntries(FIELDS.map(f=>[f.key,f])),$=id=>document.getElementById(id),LAYER_MB=520;
+const TOKEN="__TOKEN__",APP=__APP__,FIELDS=__FIELDS__,BY=Object.fromEntries(FIELDS.map(f=>[f.key,f])),$=id=>document.getElementById(id),LAYER_MB=520;
 let sending=false,S=null,draft={},retry=null,wasRunning=false,speeds=[],listKey="",allBackups=false,confirmFn=null;
 try{speeds=JSON.parse(localStorage.speeds||"[]")}catch{}
 
@@ -167,25 +167,26 @@ const n3=v=>Number(v).toLocaleString("en-US",{maximumFractionDigits:6}),gb=m=>(m
 const short=(t,n)=>t.length>n?t.slice(0,n).replace(/\s+\S*$/,"")+"…":t;
 const fmt=(v,f)=>v===undefined||v===null?"Default"+(f&&f.default&&f.default.length<24?` (${f.default})`:""):v===true?"On":v===false?"Off":typeof v==="number"?n3(v):v;
 const label={off:"Off",asleep:"On, model not loaded",loading:"Loading the model",ready:"On and ready",busy:"Answering now",failed:"The model failed to load"};
+const mine=s=>(s.engine||"llama.cpp")===APP.engine;$("engine").textContent="Engine: "+APP.engine;$("extraCol").textContent=APP.extra[1];
 const cur=k=>S.values[k]??null,val=k=>k in draft?draft[k]:cur(k);
 
 function problem(f,v){
   if(v===null)return f.key==="model"?"The model file can't be left empty.":"";
   if(isNum(f)){if(typeof v!=="number"||Number.isNaN(v))return"Enter a number.";if(f.type==="int"&&!Number.isInteger(v))return"Enter a whole number.";
     if(f.max!==undefined&&(v<f.min||v>f.max))return`Enter ${n3(f.min)} to ${n3(f.max)}.`}
-  else if(typeof v==="string"&&/[;#]/.test(v))return"llama.cpp ignores everything after ; or #."+(f.key==="samplers"?" Use Sampler seq instead.":"");
+  else if(APP.llama&&typeof v==="string"&&/[;#]/.test(v))return"llama.cpp ignores everything after ; or #."+(f.key==="samplers"?" Use Sampler seq instead.":"");
   return""}
-const risky=(f,v)=>f.risk&&(f.key==="cors-origins"?v!=="localhost":f.key==="parallel"?v!==null&&v!==1:v!==null&&v!==false&&v!=="none");
+const risky=(f,v)=>f.risk&&(f.safe?!f.safe.includes(v):v!==null&&v!==false&&v!=="none");
 const changes=()=>FIELDS.filter(f=>f.key in draft);
 function set(k,v){if(typeof v==="string"&&!v.trim())v=null;draft[k]=v;if(S&&v===cur(k))delete draft[k];paint()}
 
 function makeRow(f){
   const id="f-"+f.key;
-  const text=f.help||"llama.cpp gives no description.",help=el("p",{className:"small soft",id:id+"-h",textContent:short(text,190)});
+  const text=f.help||APP.engine+" gives no description.",help=el("p",{className:"small soft",id:id+"-h",textContent:short(text,190)});
   const about=el("div",{},el("label",{htmlFor:id,textContent:f.name}),el("code",{textContent:f.key}),help);
   const long=text.length>190||f.more;
   if(long){const b=aria(el("button",{type:"button",className:"link small",textContent:"More"}),{expanded:"false",label:"More about "+f.name});b.style.marginLeft="-6px";
-    b.onclick=()=>{const open=b.textContent==="More";b.textContent=open?"Less":"More";b.setAttribute("aria-expanded",open);help.textContent=open?text+(f.more?`\n\nFrom llama.cpp: ${f.more}`:""):short(text,190)};about.append(b)}
+    b.onclick=()=>{const open=b.textContent==="More";b.textContent=open?"Less":"More";b.setAttribute("aria-expanded",open);help.textContent=open?text+(f.more?`\n\nFrom ${APP.engine}: ${f.more}`:""):short(text,190)};about.append(b)}
   if(f.locked){about.append(el("p",{className:"small risk",textContent:f.locked}));about.querySelector("label").removeAttribute("for");f.row=el("div",{className:"row locked"},about);return f.row}
   if(f.risk)about.append(el("p",{className:"small risk",textContent:f.risk}));
   const ctl=el("div",{className:"ctl"});f.in=[];
@@ -209,13 +210,13 @@ function makeRow(f){
   f.row=el("div",{className:"row"+(f.type==="text"?" wide":"")},about,ctl,f.err);
   return f.row}
 
-for(const f of FIELDS.filter(f=>f.main).sort((a,b)=>["n-cpu-moe","ctx-size","reasoning-budget","temp","sleep-idle-seconds"].indexOf(a.key)-["n-cpu-moe","ctx-size","reasoning-budget","temp","sleep-idle-seconds"].indexOf(b.key)))$("main").append(makeRow(f));
+for(const f of FIELDS.filter(f=>f.main).sort((a,b)=>APP.main.indexOf(a.key)-APP.main.indexOf(b.key)))$("main").append(makeRow(f));
 const GROUPS=[...new Set(FIELDS.map(f=>f.group))].map(name=>{
   const g={name,fields:FIELDS.filter(f=>f.group===name&&!f.main),count:el("span",{className:"soft small"}),body:el("div"),user:false};
   g.box=el("details",{className:"group"},el("summary",{},el("span",{textContent:name}),g.count),g.body);
   g.box.ontoggle=()=>{fillGroup(g);if(!filtering())g.user=g.box.open};
   if(g.fields.length)$("groups").append(g.box);return g}).filter(g=>g.fields.length);
-$("allNote").textContent=`Every option in your llama.cpp, ${FIELDS.length} in total.`;
+$("allNote").textContent=`Every option in your ${APP.engine}, ${FIELDS.length} in total.`;
 const filtering=()=>$("find").value.trim()||$("show").value!=="all";
 function fillGroup(g){if(g.box.open&&!g.built){g.built=true;g.body.append(...g.fields.map(makeRow));match(g);paint()}}
 const words=f=>f.words??=[f.key,f.name,f.help,f.more,...f.aliases].join(" ").toLowerCase();
@@ -261,7 +262,7 @@ const fits=(p,get)=>{const e=Object.entries(p.values);return e.length>0&&e.every
 
 function lists(){
   $("presets").replaceChildren(...S.presets.map(p=>{
-    const last=speeds.find(s=>Object.entries(p.values).every(([k,v])=>(s.values[k]??null)===v)),speed=p.speed||(last?String(last.write):"");
+    const last=speeds.find(s=>mine(s)&&Object.entries(p.values).every(([k,v])=>(s.values[k]??null)===v)),speed=p.speed||(last?String(last.write):"");
     p.tag=el("span",{className:"tag",hidden:true});
     const use=el("button",{type:"button"},el("span",{},el("strong",{textContent:p.name}),p.tag),el("span",{className:"speed",textContent:speed?`${speed} tokens/s`:"Not measured"}),el("span",{className:"small num",textContent:p.memory||"Run a speed test to measure it"}),el("span",{className:"small soft",textContent:p.about}));
     use.onclick=()=>{for(const[k,v]of Object.entries(p.values)){if(!BY[k]||BY[k].locked)continue;draft[k]=v;if(v===cur(k))delete draft[k]}paint();if(!changes().length)note(`You're already using ${p.name}.`)};
@@ -273,10 +274,10 @@ function lists(){
     r.onclick=()=>review(b.changes,"Restore settings from "+when,"Restore",x=>send("restore",{name:b.name,...x}));
     return el("div",{className:"item"},el("div",{},when,el("div",{className:"small soft",textContent:!b.usable?"For a different model, or its file is gone":n?`${n} ${n===1?"setting differs":"settings differ"} from now`:"Same as now"})),r)}):[el("p",{className:"soft small",textContent:"None yet."})]));
   $("moreBackups").hidden=S.backups.length<=4;$("moreBackups").textContent=allBackups?"Show fewer":`Show all ${S.backups.length}`;
-  $("speeds").hidden=!speeds.length;$("speeds").tBodies[0].replaceChildren(...speeds.map(s=>el("tr",{},...[s.at,s.values["n-cpu-moe"],s.write,n3(s.read)].map(t=>el("td",{textContent:t??"–"})))));
+  const runs=speeds.filter(mine);$("speeds").hidden=!runs.length;$("speeds").tBodies[0].replaceChildren(...runs.map(s=>el("tr",{},...[s.at,s.values[APP.extra[0]],s.write,n3(s.read)].map(t=>el("td",{textContent:t??"–"})))));
 }
 $("moreBackups").onclick=()=>{allBackups=!allBackups;lists();paint()};
-function dated(n){const m=n.match(/(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/);return m?new Date(+m[1],m[2]-1,+m[3],+m[4],+m[5]).toLocaleString([],{dateStyle:"medium",timeStyle:"short"}):n.replace("models.ini.","")}
+function dated(n){const m=n.match(/(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/);return m?new Date(+m[1],m[2]-1,+m[3],+m[4],+m[5]).toLocaleString([],{dateStyle:"medium",timeStyle:"short"}):n.replace(APP.file+".","")}
 
 function ask(title,body,yes,fn,ready=true){$("dlgTitle").textContent=title;$("dlgBody").replaceChildren(...body);$("dlgYes").textContent=yes;$("dlgYes").disabled=!ready;confirmFn=fn;$("dlg").showModal();$("dlgNo").focus()}
 $("dlgNo").onclick=()=>$("dlg").close();$("dlgYes").onclick=()=>{const f=confirmFn;$("dlg").close();f&&f()};
@@ -286,8 +287,8 @@ function review(to,title,verb,fn){
   const t=el("table",{},el("thead",{},el("tr",{},...["Setting","Now","After"].map(x=>el("th",{textContent:x})))),el("tbody",{},...keys.map(k=>{const f=BY[k]||{name:k};return el("tr",{},el("td",{},f.name,el("br"),el("code",{textContent:k})),el("td",{className:"was",textContent:short(fmt(cur(k),f),120)}),el("td",{className:"to",textContent:short(fmt(to[k],f),120)}))})));
   const facts=[],m=S.gpu&&"n-cpu-moe"in to&&(S.server==="ready"||S.server==="busy")?S.gpu.used+((cur("n-cpu-moe")??0)-(to["n-cpu-moe"]??0))*LAYER_MB:null;
   if(m!==null)facts.push(`Graphics memory goes from ${gb(S.gpu.used)} to about ${gb(m)} of ${gb(S.gpu.total)} GB.`+(m>S.gpu.total-600?" That is too tight to be reliable.":""));
-  if("ctx-size"in to)facts.push("Hermes has its own context length. Change it there too, or long chats will fail.");
-  facts.push(off?"Qwen4 is off, so this applies when you turn it on.":"Qwen4 restarts. Hermes can't use it for about 30 seconds.",off?"Your current settings are backed up first.":"Your current settings are backed up first, and come back if the model won't load.");
+  if("ctx-size"in to||"max-context"in to)facts.push("Hermes has its own context length. Change it there too, or long chats will fail.");
+  facts.push(off?"Qwen4 is off, so this applies when you turn it on.":"Qwen4 restarts. Hermes can't use it for up to a minute.",off?"Your current settings are backed up first.":"Your current settings are backed up first, and come back if the model won't load.");
   const body=[t,el("ul",{},...facts.map(x=>el("li",{textContent:x})))];
   if(risks.length){const c=el("input",{type:"checkbox",id:"ack"});c.onchange=()=>$("dlgYes").disabled=!c.checked;
     body.push(el("label",{className:"ack"},c,el("div",{},...risks.map(f=>el("p",{textContent:`${f.name}: ${f.risk}`})),el("p",{},el("strong",{textContent:"I understand, continue anyway"})))))}
@@ -296,7 +297,7 @@ function review(to,title,verb,fn){
 function note(t,kind="",{next="",detail="",action=null}={}){$("noteText").textContent=t;$("noteNext").textContent=next;$("noteLog").textContent=detail?"Server log: "+detail:"";$("noteNext").hidden=!next;$("noteLog").hidden=!detail;$("note").className="note "+kind;$("note").hidden=!t;retry=action;$("noteBtn").textContent=action?"Restart anyway":"Dismiss";if(t)$("note").scrollIntoView({block:"nearest"})}
 $("noteBtn").onclick=()=>{const r=retry;note("");if(r)r()};
 async function refresh(){
-  try{const r=await call("state"),d=r.d;if(!r.ok)throw Error(d.error);const old=S;S=d;if(old)S.presets.forEach((p,i)=>{const o=old.presets[i];if(o&&o.name===p.name){p.box=o.box;p.tag=o.tag}});
+  try{const r=await call("state"),d=r.d;if(!r.ok)throw Error(d.error);if(d.engine!==APP.engine){draft={};keep();if(!HOSTED){location.reload();return}throw Error(`Qwen4 now runs on ${d.engine}. Leave this page and open it again to see its settings.`)}const old=S;S=d;if(old)S.presets.forEach((p,i)=>{const o=old.presets[i];if(o&&o.name===p.name){p.box=o.box;p.tag=o.tag}});
     if(!S.job.running)for(const k in draft)if(draft[k]===cur(k))delete draft[k];   // mid-save the file briefly matches, even if the save then fails
     if(wasRunning&&!S.job.running&&S.job.result){const x=S.job.result;if(x.speed){speeds=[x.speed,...speeds].slice(0,6);if(!HOSTED)localStorage.speeds=JSON.stringify(speeds);listKey=""}note(x.message,x.ok?(x.warn?"warn":""):"bad",x)}
     wasRunning=S.job.running;const k=JSON.stringify([S.backups,S.presets.map(p=>[p.name,p.values])]);if(k!==listKey){listKey=k;lists()}

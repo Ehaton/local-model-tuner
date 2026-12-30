@@ -1,8 +1,10 @@
-"""Turns `llama-server --help` into a list of settings, so the app always matches the installed engine.
+"""Turns each engine's own description of its settings into one list, so the app always matches the installed engine.
 
-Run `python catalog.py` to rewrite the settings tables in README.md. Add `--snapshot <llama-server.exe>` to refresh llama-help.txt first.
+llama.cpp: the text of `llama-server --help`. Basalt: the schema and flag list that come with it.
+Run `python catalog.py` to rewrite the settings tables in README.md. To refresh the kept copies first, add
+`--snapshot <llama-server.exe>` or `--snapshot-basalt <Basalt's folder>`.
 """
-import re, subprocess, sys
+import json, re, subprocess, sys, tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -38,6 +40,7 @@ RISKS = {
     "log-prompts-dir": ("Saves the full text of every chat to disk.", None),
     "slot-save-path": ("Lets requests save chat contents to this folder.", None),
 }
+SAFE = {"parallel": [None, 1], "cors-origins": ["localhost"]}   # the page's copy of the rules above
 DOWNLOADS = {"model-url", "docker-repo", "hf-repo", "hf-file", "mmproj-url", "spec-draft-hf"}
 
 GROUPS = [  # first match wins; order here is only for matching
@@ -57,7 +60,7 @@ GROUPS = [  # first match wins; order here is only for matching
 PREFER = {"predict": "n-predict", "gpu-layers": "n-gpu-layers", "top-nsigma": "top-n-sigma", "typical": "typical-p"}   # the names models.ini files usually use
 SAMPLING = "Answers"
 ORDER = ["Graphics card and memory", "Context and cache", "Answers", "Thinking and chat format", "Guessing ahead", "Processor",
-         "Pictures and video", "Model files", "Adapters", "Embeddings, search and speech", "Server", "Tools and web page", "Logs", "Other"]
+         "Pictures and video", "Model files", "Adapters", "Embeddings, search and speech", "Server", "Tools and web page", "Logs", "Other", "Basalt's own tests"]
 NAMES = {"Mmproj": "Picture reader", "Ctx": "Context", "Ngl": "GPU layers", "Kv": "KV", "Gpu": "GPU", "Cpu": "CPU", "Moe": "MoE", "Hf": "Hugging Face", "Ui": "Web page", "Mcp": "MCP", "Cors": "CORS",
          "Api": "API", "Ssl": "SSL", "Lora": "LoRA", "Spec": "Guessing", "Rpc": "RPC", "Numa": "NUMA", "Xtc": "XTC", "Dry": "DRY", "Tts": "Speech", "Url": "address", "Sse": "SSE", "Http": "HTTP", "Swa": "SWA",
          "Embd": "Embedding", "Json": "JSON", "Jsonl": "JSONL", "Prio": "Priority", "Dir": "folder", "Ple": "PLE", "Mtmd": "Media", "Id": "ID", "Yarn": "YaRN", "Rope": "RoPE", "Fps": "frames per second", "Ffn": "FFN"}
@@ -127,8 +130,8 @@ def group_of(o):
     return next((g for g, rx in GROUPS if re.search(rx, o["key"])), "Other")
 
 
-def nice(key):
-    w = [NAMES.get(p.capitalize(), p) for p in key.split("-")]
+def nice(key, more={}):
+    w = [more.get(p) or NAMES.get(p.capitalize(), p) for p in key.split("-")]
     s = " ".join(w); return s[0].upper() + s[1:]
 
 
@@ -142,7 +145,9 @@ def parse(text):
         if o["key"] in LOCKED: o["locked"] = LOCKED[o["key"]]
         elif o["type"] == "flag" and "can download weights" in desc: o["locked"] = OTHER_MODEL
         elif o.pop("old", None): o["locked"] = "Removed or replaced in this version of llama.cpp. " + o["help"]
-        if o["key"] in RISKS: o["risk"] = RISKS[o["key"]][0]
+        if o["key"] in RISKS:
+            o["risk"] = RISKS[o["key"]][0]
+            if o["key"] in SAFE: o["safe"] = SAFE[o["key"]]
         elif o["key"] in DOWNLOADS: o["risk"] = "Downloads a file from the internet the next time the model loads."
         out.append(o)
     return out
@@ -166,13 +171,95 @@ def load(exe=None):
     return parse(SNAPSHOT.read_text("utf-8")), False
 
 
+# ---------- Basalt ----------
+BASALT_SNAPSHOT = HERE / "basalt-settings.json"
+B_WORDS = {"vram": "VRAM", "ram": "RAM", "mtp": "MTP", "dmtp": "DMTP", "lptune": "LPTune", "loopcd": "LoopCD", "io": "reading", "cors": "CORS", "exe": "program", "eos": "end-of-turn", "ppl": "PPL"}
+B_UNITS = {"mib": "MiB", "gib": "GiB", "seconds": "seconds", "ms": "ms"}
+B_GROUPS = [
+    ("Basalt's own tests", r"^(diag-|dump-|ppl-|tokens|serve$|exp$|gpu-plan$|plan-reclaim|image|prefill-until|spec-(corrupt|oracle)|max-new$|ple-delay|greedy$|stop-eos|eos-ids|no-capture|stage-timing|graph-only|gpu-only-full|gpu-stages|force-zero|no-pool$|vision-external|reproducible)"),
+    ("Pictures and video", r"^vision|video|media"),
+    ("Adapters", r"^loop|^ablate|^lptune|^adapter"),
+    ("Thinking and chat format", r"reason|think|terse|answer-room|grammar|chat-template|script-filter|role-token|turn-token"),
+    ("Guessing ahead", r"^spec$|draft|mtp"),
+    ("Logs", r"trace|-log$|timing|stats|^profile$|gap-warn"),
+    ("Model files", r"^model$|^alias$|expert-profile"),
+    ("Processor", r"^pool-|^adapt|cpu-share"),
+    ("Graphics card and memory", r"gpu|vram|expert|resident|peer|^prefill$|^idle-|max-running|stall|ram-reserve"),
+    ("Context and cache", r"context|cache|kv|checkpoint|prompt|rope|yarn|conversation|^ple|short-read"),
+]
+B_LOCKED = {
+    "alias": "Hermes asks for the model by this name, so changing it here would cut Hermes off.",
+    "adapter": "Can hold several values, so edit it in basalt.json.",
+    "idle-sleep": "Works only on Linux. Use the idle setting that unloads the model instead.",
+}
+CHATS = "Keeps chat contents on your SSD, where anything running as you can read them."
+CHANGES = "Changes the model's answers. It hasn't been tested here."
+B_RISKS = {   # warning, and the values that don't need it
+    "max-running": ("More than one chat at once hasn't been tested with this model on this card, and it uses more graphics memory.", [None, 1]),
+    "conversation-cache-disk-mib": (CHATS, [None, 0]), "kv-disk": (CHATS, [None]),
+    "draft-log": ("Writes details of every chat to disk.", [None]),
+    **dict.fromkeys(("loop", "ablate", "lptune", "script-filter"), (CHANGES, [None, False, "off"])),
+}
+OTHERS = r"Flash-Next|Qwen3|DeepSeek|Mistral|Inkling|ERNIE|Hy4|Muse|GLM|Gemma"
+
+
+def read_basalt(folder):
+    """Basalt's own list: names and types from its schema, defaults and units from its flag list."""
+    schema = json.loads((Path(folder) / "docs/configuration/basalt_config.schema.json").read_text("utf-8"))
+    flags = tomllib.loads((Path(folder) / "data/flags.toml").read_text("utf-8"))
+    entry = schema["properties"]["models"]["items"]["else"]["properties"]; out = {}
+    for part, props in (("model", entry), ("model", schema["$defs"]["modelSettings"]["properties"]), ("model", schema["$defs"]["engineFlags"]["properties"]), ("server", schema["properties"]["server"]["properties"])):
+        for k, p in props.items():
+            if k in out: continue
+            f = flags["server"].get(k) or flags["engine"].get(k) or {}
+            out[k] = dict(part=part, types=p.get("type") or "", choices=p.get("enum") or [], kind=f.get("flag", {}).get("type") or "", hint=f.get("flag", {}).get("value") or "",
+                          default=str(f.get("doc", {}).get("default") or ""), help=p.get("description") or "")
+    return out
+
+
+def parse_basalt(raw):
+    out = []
+    for key, r in raw.items():
+        text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", r["help"]).replace("**", "").strip()
+        words = key.split("-"); unit = B_UNITS.get(words[-1], "") if len(words) > 1 else ""
+        o = dict(key=key, aliases=[], neg=[], hint=r["hint"], default=r["default"].replace("`", ""), help=text, section=r["part"],
+                 name=nice("-".join(words[:-1]) if unit else key, B_WORDS))
+        if unit: o["unit"] = unit
+        if r["types"] == "boolean": o["type"] = "bool"
+        elif r["choices"]: o.update(type="choice", choices=r["choices"])
+        elif r["kind"] in ("int", "i64", "count", "budget", "running-count", "video-tokens") or key in ("top-k", "penalty-last-n", "seed"): o["type"] = "int"
+        elif r["kind"] in ("float", "f64", "sampling"): o["type"] = "float"
+        else: o["type"] = "text"
+        o["group"] = "Server" if r["part"] == "server" else SAMPLING if r["kind"] == "sampling" or key == "fit-max-tokens" else next((g for g, rx in B_GROUPS if re.search(rx, key)), "Other")
+        first = re.split(r"(?<!\d)[.:] ", text)[0]
+        if r["part"] == "server": o["locked"] = "Belongs to the main server, not one model. Set it under server in basalt.json."
+        elif key in B_LOCKED: o["locked"] = B_LOCKED[key]
+        elif o["group"] == "Basalt's own tests": o["locked"] = "For testing Basalt itself, not for everyday use."
+        elif re.match(OTHERS, first) and "Qwen4" not in first: o["locked"] = "Only for other models."
+        if key in B_RISKS: o["risk"], o["safe"] = B_RISKS[key]
+        elif "**Changes output.**" in r["help"]: o["risk"], o["safe"] = CHANGES, [None, "off", "0"]
+        out.append(o)
+    return out
+
+
+def load_basalt(folder=None):
+    if folder:
+        try: return parse_basalt(read_basalt(folder)), True
+        except (OSError, ValueError, KeyError): pass
+    return parse_basalt(json.loads(BASALT_SNAPSHOT.read_text("utf-8"))), False
+
+
 if __name__ == "__main__":
+    if "--snapshot-basalt" in sys.argv:
+        BASALT_SNAPSHOT.write_text(json.dumps(read_basalt(sys.argv[sys.argv.index("--snapshot-basalt") + 1]), indent=1, ensure_ascii=False) + "\n", "utf-8", newline="\n")
     if "--snapshot" in sys.argv:
         exe = Path(sys.argv[sys.argv.index("--snapshot") + 1])
         r = subprocess.run([str(exe), "--help"], capture_output=True, cwd=exe.parent)
         SNAPSHOT.write_text((r.stdout or r.stderr).decode("utf-8", "replace").replace("\r\n", "\n"), "utf-8", newline="\n")
     import app
-    readme = HERE / "README.md"; a, b = "<!-- settings:start -->", "<!-- settings:end -->"
-    text = readme.read_text("utf-8")
-    readme.write_text(text[:text.index(a) + len(a)] + "\n" + app.settings_doc() + text[text.index(b):], "utf-8", newline="\n")
+    readme = HERE / "README.md"; text = readme.read_text("utf-8")
+    for kind in ("basalt", "llama"):
+        a, b = f"<!-- {kind}:start -->", f"<!-- {kind}:end -->"
+        text = text[:text.index(a) + len(a)] + "\n" + app.settings_doc(kind) + text[text.index(b):]
+    readme.write_text(text, "utf-8", newline="\n")
     print("README.md settings tables written")

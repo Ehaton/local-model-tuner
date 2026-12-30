@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "server": {
+    "host": "127.0.0.1",
+    "port": 18435,
+    "web-host": "127.0.0.1",
+    "web-port": 18441,
+    "lazy": true,
+    "image-remote-only": true,
+    "cors-origin": [
+      "http://localhost"
+    ],
+    "totals-file": "none"
+  },
+  "engine": {},
+  "models": [
+    {
+      "model": "C:/Users/you/basalt/models/Qwen4-35B-A3B-abliterated-NVFP4.basalt",
+      "alias": "qwen4-35b-abliterated",
+      "gpu": "0",
+      "vision": "dynamic",
+      "max-context": 131072,
+      "max-running": 1,
+      "kv": "int8",
+      "ple-io": "direct",
+      "idle-unload": 900,
+      "temperature": 0.9,
+      "top-p": 0.95,
+      "top-k": 20,
+      "min-p": 0,
+      "presence-penalty": 0,
+      "reasoning-budget-tokens": 4096,
+      "conversation-cache-mib": 1536,
+      "conversation-cache-disk-mib": 8192,
+      "prefill": "8192",
+      "resident-budget-gib": 1
+    }
+  ]
+}

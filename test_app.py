@@ -61,8 +61,7 @@ class T(unittest.TestCase):
         with mock.patch.object(app, "server_state", return_value="off"): self.assertEqual(post("apply", {"values": {"parallel": 2}, "accept": True})[0], 200); self.wait()
         self.assertFalse(catalog.risky("parallel", 1) or catalog.risky("cors-origins", "localhost") or catalog.risky("tools", None))
     def test_readme_tables_are_current(self):
-        with mock.patch.object(app, "FIELDS", app.build_fields(None)[0]): doc = app.settings_doc()
-        self.assertIn(doc, Path(app.HERE / "README.md").read_text("utf-8"), "Run: python catalog.py")
+        for kind in ("llama", "basalt"): self.assertIn(app.settings_doc(kind), Path(app.HERE / "README.md").read_text("utf-8"), "Run: python catalog.py")
     def test_reason_comes_from_the_log(self):
         app.LOG.write_text("0.1 I loading\n0.2 E error while handling argument \"--x\": bad\n", "utf-8"); self.assertIn("handling argument", app.why())
     def test_hermes_backend(self):
@@ -112,4 +111,91 @@ class T(unittest.TestCase):
         with mock.patch.multiple(app, server_state=lambda m: "ready", stop_server=lambda: None, start_server=lambda: None, load_check=load), mock.patch("app.time.sleep"):
             post("apply", {"values": {"n-cpu-moe": 0}}); r = self.wait()
         self.assertFalse(r["ok"]); self.assertIn("back and working", r["message"]); self.assertTrue(r["next"]); self.assertEqual(app.job["steps"][-1], app.UNDO); self.assertEqual(app.INI.read_bytes(), before)
+
+class Basalt(unittest.TestCase):
+    """The same app with engine.txt set to basalt."""
+    @classmethod
+    def setUpClass(c):
+        c.dir = Path(tempfile.mkdtemp()); c.model = c.dir / "m.basalt"; c.model.write_text("x")
+        c.keep = {k: getattr(app, k) for k in ("QWEN", "BACKUPS", "PRESETS", "LOG", "OUT_LOG")}
+        app.QWEN, app.BACKUPS, app.PRESETS, app.LOG, app.OUT_LOG = c.dir, c.dir / "backups", c.dir / "presets.json", c.dir / "server.log", c.dir / "server.out.log"
+        c.srv = app.Server(("127.0.0.1", 18448), app.Handler); threading.Thread(target=c.srv.serve_forever, daemon=True).start()
+    @classmethod
+    def tearDownClass(c):
+        c.srv.shutdown(); c.srv.server_close(); shutil.rmtree(c.dir)
+        for k, v in c.keep.items(): setattr(app, k, v)
+        app.use("llama")
+    def setUp(self):
+        (self.dir / "engine.txt").write_text("basalt\r\n"); app.job.update(running=False, result=None); app.follow()
+        doc = json.loads(Path(app.HERE / "basalt.example.json").read_text("utf-8")); doc["models"][0]["model"] = self.model.as_posix()
+        app.INI.write_text(json.dumps(doc, indent=2) + "\n", "utf-8", newline="\n")
+    wait = T.wait
+    def test_engine_txt_decides(self):
+        self.assertEqual((app.KIND, app.INI.name, app.EXE), ("basalt", "basalt.json", "basalt.exe"))
+        (self.dir / "engine.txt").write_text("llama")
+        with mock.patch.dict(app.job, running=True): app.follow(); self.assertEqual(app.KIND, "basalt", "not in the middle of a save")
+        app.follow(); self.assertEqual(app.INI.name, "models.ini"); self.assertIn("n-cpu-moe", app.BY_KEY)
+    def test_edit_changes_only_that_setting(self):
+        t = app.read_ini()[1]; self.assertEqual(app.edit(t, {}), t)
+        n = json.loads(app.edit(t, {"temperature": 0.5, "kv": None, "vram-reserve-mib": 2048})); old = json.loads(t)
+        old["models"][0]["temperature"] = 0.5; del old["models"][0]["kv"]; old["models"][0]["vram-reserve-mib"] = 2048; self.assertEqual(n, old)
+        self.assertEqual(app.model_id(t), "qwen4-35b-abliterated"); self.assertEqual(app.model_file(t), self.model)
+    def test_every_editable_setting_survives_a_round_trip(self):
+        def sample(f): return {"bool": False, "int": f.get("min", 3), "float": 0.5}.get(f["type"]) if f["type"] in ("bool", "int", "float") else f["choices"][-1] if f["type"] == "choice" else "x y=z;#"
+        want = {f["key"]: sample(f) for f in app.FIELDS if not f.get("locked")}; bare = '{"models": [{}]}'
+        self.assertEqual(app.values_of(app.edit(bare, want)), want); self.assertEqual(json.loads(app.edit(app.edit(bare, want), dict.fromkeys(want))), json.loads(bare))
+    def test_fields_and_presets(self):
+        self.assertGreater(len(app.FIELDS), 200); self.assertEqual({f["key"] for f in app.TUNED_BASALT} - set(app.BY_KEY), set())
+        for p in app.BUILTIN.values(): app.clean(p["values"])
+        for f in app.FIELDS: self.assertIn(f["group"], catalog.ORDER); self.assertTrue(f["help"] or f.get("locked"), f["key"])
+        for k in ("port", "alias", "rope-scale", "diag-rows", "idle-sleep"): self.assertTrue(app.BY_KEY[k].get("locked"), k)
+        for k in ("prefill", "kv", "expert-cache"): self.assertFalse(app.BY_KEY[k].get("locked"), k)
+    def test_bad_input_and_warnings(self):
+        for v in ({"model": None}, {"model": "C:\\none.basalt"}, {"port": 1}, {"alias": "x"}, {"temp": 1}, {"temperature": 9}, {"max-running": 1.5}, {"terse": "on"}, {"script-filter": "maybe"}):
+            with self.assertRaises(app.Problem): app.clean(v)
+        with mock.patch.object(app, "server_state", return_value="off"):
+            for v in ({"max-running": 2}, {"draft-log": "x.log"}, {"conversation-cache-disk-mib": 1024}): self.assertIn("Confirm", post("apply", {"values": v})[1]["error"])
+        self.assertFalse(app.risky("max-running", 1) or app.risky("conversation-cache-disk-mib", 0) or app.risky("lptune", False) or app.risky("temperature", 1))
+    def test_save_backup_and_restore(self):
+        before = app.INI.read_bytes()
+        with mock.patch.object(app, "server_state", return_value="off"):
+            self.assertEqual(post("apply", {"values": {"temperature": 0.5}})[0], 200); self.assertTrue(self.wait()["ok"])
+            b = app.list_backups()[0]; self.assertEqual((b["usable"], b["changes"]), (True, {"temperature": 0.9})); self.assertTrue(b["name"].startswith("basalt.json."))
+            self.assertEqual(post("restore", {"name": b["name"]})[0], 200); self.assertTrue(self.wait()["ok"])
+        self.assertEqual(app.INI.read_bytes(), before)
+        (app.BACKUPS / "basalt.json.broken").write_text("{"); self.assertNotIn("basalt.json.broken", [b["name"] for b in app.list_backups()]); self.assertEqual(post("restore", {"name": "basalt.json.broken"})[0], 400)
+    def test_basalt_checks_before_a_restart(self):
+        before = app.INI.read_bytes(); bad = mock.Mock(returncode=1, stdout=json.dumps({"errors": [{"path": "--gpu", "message": "no such card"}]}))
+        with mock.patch.multiple(app, ENGINE=self.dir, run=lambda *a, **k: bad, server_state=lambda m: "ready"):
+            c, b = post("apply", {"values": {"gpu": "7"}})
+        self.assertEqual(c, 400); self.assertIn("gpu: no such card", b["error"]); self.assertEqual(app.INI.read_bytes(), before); self.assertFalse(list(self.dir.glob("*.tmp")))
+    def test_reading_while_saving(self):
+        raw = app.INI.read_bytes(); stop = threading.Event(); bad = []
+        def reader():
+            while not stop.is_set():
+                try: app.read_ini()
+                except OSError as e: bad.append(e)
+        ts = [threading.Thread(target=reader) for _ in range(3)]
+        for t in ts: t.start()
+        try:
+            for _ in range(200): app.write_ini(raw)
+        finally:
+            stop.set()
+            for t in ts: t.join()
+        self.assertEqual(bad, [])
+    def test_server_state(self):
+        for h, want in (({"loaded": False}, "asleep"), ({"loading": True}, "loading"), ({"loaded": True}, "busy")):
+            with mock.patch.object(app, "get", lambda p, *a: h if p == "/health" else [{"is_processing": True}]), mock.patch.object(app.socket, "create_connection"): self.assertEqual(app.server_state("m"), want)
+    def test_page_and_own_presets(self):
+        html = urllib.request.urlopen("http://127.0.0.1:18448/").read().decode(); self.assertIn('"engine": "Basalt"', html); self.assertNotIn("__APP__", html)
+        self.assertEqual(post("preset", {"name": "Mine", "values": {"temperature": 0.3}})[0], 200); self.assertIn("Mine", app.user_presets()); self.assertFalse((self.dir / "presets.json").exists())
+    def test_real_checker(self):
+        home = Path.home() / "basalt-ampere/engine/basalt-v0.12.0-ampere.2-windows-x64"
+        if not home.exists(): self.skipTest("Basalt isn't on this PC")
+        with mock.patch.object(app, "ENGINE", home):
+            app.engine_check(app.INI.read_bytes())
+            with self.assertRaises(app.Problem) as e: app.engine_check(app.edit(app.read_ini()[1], {"top-p": 7.5}).encode())
+        self.assertIn("Basalt won't accept", str(e.exception))
+    def test_log_reason_without_colours(self):
+        app.OUT_LOG.write_text("\x1b[31m[server] error: out of memory\x1b[0m\n", "utf-8"); self.assertEqual(app.why(), "[server] error: out of memory")
 if __name__ == "__main__": unittest.main()

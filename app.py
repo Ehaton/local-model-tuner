@@ -1,4 +1,6 @@
-"""Qwen4 Settings: a small local app for changing models.ini safely. Standard library only.
+"""Qwen4 Settings: a small local app for changing the settings of a local model safely. Standard library only.
+
+engine.txt in the Qwen4 folder says which engine runs: Basalt (basalt.json) or llama.cpp (models.ini).
 
 Listens on 127.0.0.1 and closes itself a few minutes after its window is closed.
 Every save is backed up first, and undone if the model no longer loads.
@@ -10,8 +12,8 @@ import catalog
 
 HERE = Path(__file__).resolve().parent
 QWEN = Path(os.environ.get("QWEN4_DIR", Path.home() / "qwen4"))
-INI, BACKUPS, PRESETS = QWEN / "models.ini", QWEN / "backups", HERE / "presets.json"
-ENGINE, LOG = QWEN / "engine" / "llama-server.exe", QWEN / "server.log"
+BACKUPS, PRESETS = QWEN / "backups", HERE / "presets.json"
+LOG, OUT_LOG = QWEN / "server.log", QWEN / "server.out.log"   # Basalt writes to both
 PORT = int(os.environ.get("TUNER_PORT", 18437))
 API_PORT = int(os.environ.get("QWEN4_PORT", 18435))
 API = f"http://127.0.0.1:{API_PORT}"
@@ -53,21 +55,47 @@ TUNED = [
          help="Higher reads small text better but takes longer and uses more graphics memory."),
     dict(key="parallel", name="Chats at once", min=-1, max=16, step=1, help="How many replies the model writes at the same time. Keep it at 1 with this model."),
 ]
+TUNED_BASALT = [
+    dict(key="vram-reserve-mib", main=True, name="Graphics memory kept free", min=256, max=16384, step=256, unit="MiB",
+         help="Basalt fills the rest of the card with the model. Raise this if other apps need the card. Answers then get slower."),
+    dict(key="max-context", main=True, name="Context length", min=8192, max=262144, step=1024, unit="tokens", choices=[32768, 65536, 98304, 131072],
+         help="How much the model can hold at once. Hermes expects 131,072. If you go lower, change it in Hermes too, or long chats will fail."),
+    dict(key="reasoning-budget-tokens", main=True, name="Thinking limit", min=0, max=65536, step=512, unit="tokens",
+         help="Thinking stops here and the answer starts. 0 means no limit."),
+    dict(key="temperature", main=True, name="Temperature", min=0, max=2, step=0.05, slider=True,
+         help="Higher gives more varied answers, lower more predictable ones. Hermes can send its own value instead."),
+    dict(key="idle-unload", main=True, name="Free the card after", min=60, max=86400, step=60, unit="seconds idle",
+         help="The next message then takes about 30 seconds longer, while the model loads."),
+    dict(key="prefill", name="Prompt chunk", ideas=["auto", "2048", "4096", "8192"], help="How many tokens are read at a time. 8192 read long chats fastest on this PC."),
+    dict(key="resident-budget-gib", name="Model parts kept in RAM", type="float", min=0, max=24, step=0.5, unit="GiB",
+         help="More can speed up writing, but this PC needs its RAM for other apps. 1 left about 6 GB free here."),
+    dict(key="conversation-cache-mib", name="Chat cache in RAM", min=0, max=8192, step=256, unit="MiB",
+         help="Lets agents take turns without rereading their whole chat. 0 turns it off."),
+    dict(key="conversation-cache-disk-mib", name="Chat cache on the SSD", min=0, max=65536, step=1024, unit="MiB",
+         help="Holds the chats that don't fit in RAM, so agents resume in about a second. 0 turns it off."),
+    dict(key="top-p", name="Top P", min=0.05, max=1, step=0.01, slider=True, help="Leaves out unlikely words."),
+    dict(key="top-k", name="Top K", min=0, max=200, step=1, help="Picks from this many likely words. 0 means no limit."),
+    dict(key="min-p", name="Min P", min=0, max=1, step=0.01, help="Drops words far less likely than the best one."),
+    dict(key="presence-penalty", name="Presence penalty", min=0, max=2, step=0.1, slider=True, help="Discourages repetition. High values can mix languages."),
+    dict(key="max-running", name="Chats at once", min=1, max=8, step=1, help="How many replies the model writes at the same time. The others wait their turn."),
+]
 NOT_FILES = {"log-file", "lookup-cache-dynamic", "tts-lang"}   # made by llama.cpp, or not a file at all
 
-def build_fields(engine):
-    found, live = catalog.load(engine)
-    tuned = {f["key"]: f for f in TUNED}
+def build_fields(engine, kind="llama"):
+    mine = TUNED_BASALT if kind == "basalt" else TUNED
+    found, live = catalog.load_basalt(engine) if kind == "basalt" else catalog.load(engine)
+    tuned = {f["key"]: f for f in mine}
     out = [{**o, **({"more": o["help"]} if o["key"] in tuned else {}), **tuned.get(o["key"], {})} for o in found]
-    rank = {f["key"]: i for i, f in enumerate(TUNED)}
+    rank = {f["key"]: i for i, f in enumerate(mine)}
     return sorted(out, key=lambda f: (catalog.ORDER.index(f["group"]), "locked" in f, rank.get(f["key"], 99))), live
 
-# One list drives the page, the checks and what may be written to models.ini.
-FIELDS, LIVE_LIST = build_fields(ENGINE)
-BY_KEY = {f["key"]: f for f in FIELDS}
-ALIAS = {a: f["key"] for f in FIELDS for a in (f["key"], *f["aliases"])}
-NEGATIVE = {n for f in FIELDS for n in f["neg"]}
-BUILTIN = {
+BUILTIN_BASALT = {
+    "Recommended": {"about": "Tested on this PC on 30 Dec 2026", "speed": "About 300", "memory": "23.5 GB at most", "values": {
+        "max-context": 131072, "vram-reserve-mib": None, "resident-budget-gib": 1, "prefill": "8192", "conversation-cache-mib": 1536, "conversation-cache-disk-mib": 8192,
+        "idle-unload": 900, "temperature": 0.9, "top-p": 0.95, "top-k": 20, "min-p": 0, "presence-penalty": 0, "reasoning-budget-tokens": 4096}},
+    "Share the card": {"about": "Frees graphics memory for other apps", "speed": "About 260", "memory": "About 2.5 GB less", "values": {"vram-reserve-mib": 4096}},
+}
+BUILTIN_LLAMA = {
     "Recommended": {"about": "Tested on this PC on 29 Dec 2026", "speed": "71 to 85", "memory": "23.4 GB at most", "values": {
         "n-cpu-moe": 12, "ctx-size": 131072, "cache-ram": 2048, "spec-draft-n-max": 2, "threads": 6, "sleep-idle-seconds": 900,
         "temp": 1.0, "top-p": 0.95, "top-k": 20, "min-p": 0, "presence-penalty": 0,
@@ -75,6 +103,32 @@ BUILTIN = {
     "Fastest": {"about": "Leaves under 1 GB of graphics memory", "speed": "85 to 92", "memory": "23.9 GB at most", "values": {"n-cpu-moe": 11}},
     "Share the card": {"about": "Frees about 3 GB for other apps", "speed": "About 66", "memory": "About 3 GB less", "values": {"n-cpu-moe": 18}},
 }
+
+def chosen():
+    """The engine named in engine.txt. Without that file it's llama.cpp, as in start-qwen4.ps1."""
+    try: return "basalt" if (QWEN / "engine.txt").read_text("utf-8-sig").strip().lower() == "basalt" else "llama"
+    except (OSError, ValueError): return "llama"
+
+def basalt_home():
+    """Basalt's folder, as written in start-qwen4.ps1."""
+    try: m = re.search(r"'([A-Za-z]:\\[^'\r\n]*basalt[^'\r\n]*)'", (QWEN / "start-qwen4.ps1").read_text("utf-8-sig"), re.I)
+    except (OSError, ValueError): return None
+    return Path(m[1]) if m and (Path(m[1]) / "bin" / "basalt.exe").is_file() else None
+
+def use(kind):
+    """Point everything at one engine: its file, its settings and its presets."""
+    global KIND, NAME, INI, ENGINE, EXE, FIELDS, LIVE_LIST, BY_KEY, ALIAS, NEGATIVE, BUILTIN
+    KIND = kind; basalt = kind == "basalt"
+    NAME, INI, EXE = ("Basalt", QWEN / "basalt.json", "basalt.exe") if basalt else ("llama.cpp", QWEN / "models.ini", "llama-server.exe")
+    ENGINE = basalt_home() if basalt else QWEN / "engine" / EXE
+    # One list drives the page, the checks and what may be written to the settings file.
+    FIELDS, LIVE_LIST = build_fields(ENGINE, kind)
+    BY_KEY = {f["key"]: f for f in FIELDS}
+    ALIAS = {a: f["key"] for f in FIELDS for a in (f["key"], *f["aliases"])}
+    NEGATIVE = {n for f in FIELDS for n in f["neg"]}
+    BUILTIN = BUILTIN_BASALT if basalt else BUILTIN_LLAMA
+
+use(chosen())
 lock = threading.Lock()
 job = {"running": False, "title": "", "step": "", "steps": [], "started": 0, "usual": 0, "result": None}
 last_seen = time.time()
@@ -85,12 +139,59 @@ class Problem(Exception):
         super().__init__(msg); self.code, self.busy, self.more = code, busy, more
 
 
+def follow():
+    """Switch along when engine.txt changes, but never in the middle of a save."""
+    with lock:
+        if not job["running"] and (k := chosen()) != KIND: use(k)
+
+
+# ---------- basalt.json ----------
+def entry(doc):
+    """The first real model. Entries with a base are adapters on top of one."""
+    found = next((m for m in doc["models"] if "base" not in m), None) if isinstance(doc, dict) and isinstance(doc.get("models"), list) else None
+    if not isinstance(found, dict): raise ValueError("basalt.json has no model")
+    return found
+
+def from_json(f, v):
+    if f["type"] == "bool" and isinstance(v, bool): return v
+    if f["type"] in ("int", "float"):
+        if isinstance(v, str):
+            try: v = float(v)
+            except ValueError: return v
+        return int(v) if isinstance(v, float) and v == int(v) else v
+    return ",".join(map(str, v)) if isinstance(v, list) else v if isinstance(v, str) else json.dumps(v)
+
+def edit_json(text, values):
+    doc = json.loads(text); m = entry(doc)
+    for k, v in values.items():
+        if v is None: m.pop(k, None)
+        else: m[k] = {"true": True, "false": False}.get(v, v) if isinstance(v, str) and BY_KEY[k]["type"] == "text" else v
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+
+def engine_check(raw):
+    """Let Basalt itself read the new file before anything restarts."""
+    if KIND != "basalt" or not ENGINE: return
+    tmp = INI.with_suffix(".check.tmp"); tmp.write_bytes(raw)
+    try:
+        r = run(str(ENGINE / "bin" / EXE), "config", "check", str(tmp), "--json")
+        if r.returncode: raise Problem("Basalt won't accept this. " + " ".join(f"{e['path'].lstrip('-')}: {e['message']}." for e in json.loads(r.stdout)["errors"])[:400])
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError): raise Problem("Basalt couldn't check the new settings, so nothing was saved.")
+    finally: tmp.unlink(missing_ok=True)
+
+
 # ---------- models.ini ----------
 LINE = re.compile(r"^([ \t]*)([A-Za-z_][\w.-]*)([ \t]*=[ \t]*)([^\r\n;#]*?)([ \t]*(?:[;#][^\r\n]*)?)(\r?\n?)$")
 YES, NO = {"on", "enabled", "true", "1"}, {"off", "disabled", "false", "0"}   # the words llama.cpp accepts
 
+def patiently(fn):
+    """Windows refuses to open or replace a file at the instant something else has it, so try again for a moment."""
+    for _ in range(20):
+        try: return fn()
+        except PermissionError: time.sleep(0.05)
+    return fn()
+
 def read_ini():
-    raw = INI.read_bytes()
+    raw = patiently(INI.read_bytes)
     return raw, raw.decode("utf-8-sig")
 
 def model_lines(text):
@@ -111,6 +212,7 @@ def to_value(f, name, word):
     except ValueError: return word
 
 def values_of(text):
+    if KIND == "basalt": return {k: from_json(BY_KEY[k], v) for k, v in entry(json.loads(text)).items() if k in BY_KEY and not BY_KEY[k].get("locked")}
     lines, a, b = model_lines(text); found = {}
     for l in lines[a:b]:
         m = LINE.match(l)
@@ -119,6 +221,7 @@ def values_of(text):
     return {k: to_value(BY_KEY[k], *v) for k, v in found.items() if not BY_KEY[k].get("locked")}
 
 def model_id(text):
+    if KIND == "basalt": return str(entry(json.loads(text)).get("alias", ""))
     return next((m[1] for m in re.finditer(r"(?m)^[ \t]*\[[ \t]*([^\]\r\n]+?)[ \t]*\]", text) if m[1] != "*"), "")
 
 def model_file(text):
@@ -126,12 +229,12 @@ def model_file(text):
     return Path(p) if p else None
 
 def clean(values):
-    """Check values from the page. None means: take it out of the file and use llama.cpp's own default."""
+    """Check values from the page. None means: take it out of the file and use the engine's own default."""
     if not isinstance(values, dict): raise Problem("No settings were sent.")
     out = {}
     for k, v in values.items():
         f = BY_KEY.get(k)
-        if not f: raise Problem(f"{k} isn't a setting this version of llama.cpp knows.")
+        if not f: raise Problem(f"{k} isn't a setting this version of {NAME} knows.")
         name = f["name"]
         if f.get("locked"): raise Problem(f"{name} can't be changed here. {f['locked']}")
         if v is None:
@@ -151,16 +254,17 @@ def clean(values):
             v = v.strip() if isinstance(v, str) else ""
             if not v or len(v) > 4000: raise Problem(f"{name} needs some text.")
             if re.search(r"[\x00-\x1f\x7f]", v): raise Problem(f"{name} must fit on one line.")
-            if re.search(r"[;#]", v):
+            if KIND == "llama" and re.search(r"[;#]", v):
                 raise Problem(f"{name} can't contain ; or #, because llama.cpp ignores everything after them." + (" Use Sampler seq instead." if k == "samplers" else ""))
             if f["type"] == "choice" and v not in f["choices"]: raise Problem(f"{name} must be one of: {', '.join(f['choices'])}.")
-            if re.fullmatch(r"FNAME|FILE|JINJA_TEMPLATE_FILE", f["hint"]) and k not in NOT_FILES and not (Path(v).is_absolute() and Path(v).is_file()):
+            if (re.fullmatch(r"FNAME|FILE|JINJA_TEMPLATE_FILE", f["hint"]) or k == "model") and k != "draft-log" and k not in NOT_FILES and not (Path(v).is_absolute() and Path(v).is_file()):
                 raise Problem(f"{name}: that file doesn't exist. Use its full path.")
         out[k] = v
     return out
 
 def edit(text, values):
     """Change only the lines for these settings. Comments, order and everything else stay."""
+    if KIND == "basalt": return edit_json(text, values)
     nl = "\r\n" if "\r\n" in text else "\n"
     lines, a, b = model_lines(text); left = dict(values); out = []
     for l in lines[a:b]:
@@ -183,29 +287,28 @@ def as_text(v):
     return ("on" if v else "off") if isinstance(v, bool) else f"{v:g}" if isinstance(v, float) else str(v)
 
 def write_ini(raw):
-    tmp = INI.with_suffix(".ini.tmp")
-    tmp.write_bytes(raw); os.replace(tmp, INI)
+    tmp = INI.with_name(INI.name + ".tmp")
+    tmp.write_bytes(raw); patiently(lambda: os.replace(tmp, INI))
 
 def backup(raw):
     BACKUPS.mkdir(exist_ok=True)
-    stem = f"models.ini.{time.strftime('%Y%m%d-%H%M%S')}-before-app"
+    stem = f"{INI.name}.{time.strftime('%Y%m%d-%H%M%S')}-before-app"
     p, n = BACKUPS / stem, 2
     while p.exists(): p, n = BACKUPS / f"{stem}-{n}", n + 1
     p.write_bytes(raw)
 
 def usable(text):
     """A backup must use a model file that exists and offer the model name Hermes asks for."""
-    f = model_file(text)
-    return bool(f and f.exists()) and model_id(text) == model_id(read_ini()[1])
+    try: f = model_file(text); return bool(f and f.exists()) and model_id(text) == model_id(read_ini()[1])
+    except ValueError: return False
 
 def list_backups():
     out, now = [], values_of(read_ini()[1])
     dated = lambda p: (m[0] if (m := re.search(r"\d{8}-\d{6}", p.name)) else "", p.name)
-    for p in sorted(BACKUPS.glob("models.ini*"), key=dated, reverse=True)[:30]:
-        try: text = p.read_bytes().decode("utf-8-sig")
-        except (OSError, UnicodeDecodeError): continue
-        then, ok = values_of(text), usable(text)
-        out.append(dict(name=p.name, usable=ok, values={k: then[k] for k in ("n-cpu-moe", "ctx-size", "temp") if k in then},
+    for p in sorted(BACKUPS.glob(INI.name + "*"), key=dated, reverse=True)[:30]:
+        try: text = p.read_bytes().decode("utf-8-sig"); then, ok = values_of(text), usable(text)
+        except (OSError, ValueError): continue
+        out.append(dict(name=p.name, usable=ok,
                         changes={k: then.get(k) for k in {*now, *then} if now.get(k) != then.get(k)} if ok else {}))
     return out
 
@@ -243,9 +346,9 @@ def server_state(mid):
     """off, asleep, loading, ready, busy or failed. Never wakes the model."""
     try:   # Windows takes over 2 seconds to report a closed port, so give up sooner
         socket.create_connection(("127.0.0.1", API_PORT), 0.4).close()
-        models = get("/models")["data"]
+        if KIND == "basalt": h = get("/health"); st = {"value": "loading" if h.get("loading") else "loaded" if h.get("loaded") else "unloaded"}
+        else: st = next((m.get("status", {}) for m in get("/models")["data"] if m["id"] == mid), {})
     except Exception: return "off"
-    st = next((m.get("status", {}) for m in models if m["id"] == mid), {})
     v = st.get("value", "unloaded")
     if v == "loading": return "loading"
     if v != "loaded": return "failed" if st.get("failed") else "asleep"
@@ -257,7 +360,7 @@ def server_state(mid):
 def stop_server(): ps(f"& '{QWEN / 'stop-qwen4.ps1'}'")
 
 def alive():
-    try: return "llama-server.exe" in run("tasklist", "/FI", "IMAGENAME eq llama-server.exe", "/NH", timeout=10).stdout
+    try: return EXE in run("tasklist", "/FI", f"IMAGENAME eq {EXE}", "/NH", timeout=10).stdout
     except Exception: return True
 
 def start_server():
@@ -272,8 +375,10 @@ def start_server():
 
 def why():
     """The server log's own words for the last failure."""
-    try: lines = LOG.read_bytes()[-60000:].decode("utf-8", "replace").splitlines()
-    except OSError: return ""
+    lines = []
+    for p in (LOG, OUT_LOG) if KIND == "basalt" else (LOG,):
+        try: lines += re.sub(r"\x1b\[[\d;]*m", "", p.read_bytes()[-60000:].decode("utf-8", "replace")).splitlines()
+        except OSError: pass
     bad = [re.sub(r"^[\d.: ]*(\[\d+\])?[\d.: ]*[EW]? ?", "", l).strip() for l in lines if re.search(r"out of memory|invalid|error|failed|not recognized|unable to|exiting", l, re.I)]
     best = [l for l in bad if re.search(r"out of memory|invalid|not recognized|error while handling|unable to allocate|failed to (open|load|create)", l, re.I)]
     return (best or bad or [""])[0][:300]
@@ -325,32 +430,38 @@ def install(new, old, mid, was_on):
 def guard(force, expected=None):
     raw, text = read_ini()
     if expected and hashlib.sha256(raw).hexdigest() != expected:
-        raise Problem("models.ini was changed by something else. The page now shows the latest values.", 409)
+        raise Problem(f"{INI.name} was changed by something else. The page now shows the latest values.", 409)
     mid = model_id(text); st = server_state(mid)
     if st in ("busy", "loading") and not force: raise Problem("Qwen4 is in use. Restarting now would cut that off.", 409, busy=True)
     return raw, text, mid, st
 
-def save_steps(st): return dict(steps=[SAVE] if st == "off" else [SAVE, RESTART, CHECK], usual=0 if st == "off" else 30)
+def save_steps(st): return dict(steps=[SAVE] if st == "off" else [SAVE, RESTART, CHECK], usual=0 if st == "off" else 45 if KIND == "basalt" else 30)
+
+def risky(k, v):
+    if KIND == "llama": return catalog.risky(k, v)
+    return "risk" in BY_KEY[k] and v not in BY_KEY[k]["safe"]
 
 def do_apply(b):
     vals = clean(b.get("values"))
     raw, text, mid, st = guard(b.get("force"), b.get("hash"))
-    if not b.get("accept") and (bad := [BY_KEY[k]["name"] for k, v in vals.items() if catalog.risky(k, v)]):
+    if not b.get("accept") and (bad := [BY_KEY[k]["name"] for k, v in vals.items() if risky(k, v)]):
         raise Problem(f"Confirm the warning for {', '.join(bad)} first.")
     merged = {**values_of(text), **vals}; longest, think = merged.get("n-predict"), merged.get("reasoning-budget")
     if isinstance(longest, int) and isinstance(think, int) and 0 <= longest <= think:
         raise Problem("Longest reply must be higher than the thinking limit, or there's no room for an answer.")
     new = (b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b"") + edit(text, vals).encode()
     if new == raw: raise Problem("Nothing has changed.")
+    engine_check(new)
     start_job("Saving settings", lambda: install(new, raw, mid, st != "off"), **save_steps(st))
 
 def do_restore(b):
     p = BACKUPS / Path(str(b.get("name", ""))).name
-    if not p.name.startswith("models.ini") or not p.is_file(): raise Problem("That backup isn't there any more.")
+    if not p.name.startswith(INI.name) or not p.is_file(): raise Problem("That backup isn't there any more.")
     new = p.read_bytes()
     if not usable(new.decode("utf-8-sig")): raise Problem("That backup is for a different model, or its file is gone.")
     raw, _, _, st = guard(b.get("force"))
     if new == raw: raise Problem("That backup is the same as your current settings.")
+    engine_check(new)
     start_job("Restoring settings", lambda: install(new, raw, model_id(new.decode("utf-8-sig")), st != "off"), **save_steps(st))
 
 def do_power(b):
@@ -377,11 +488,13 @@ def do_test(_):
         read = chat(mid, notes + "\nReply with OK.", 8, reasoning_effort="none")["timings"]["prompt_per_second"]
         g = gpu()
         return dict(message=f"Writes {sum(rates)/2:.0f} and reads {read:,.0f} tokens per second.",
-                    speed=dict(write=round(sum(rates) / 2, 1), read=round(read), free=g and g["total"] - g["used"], at=time.strftime("%H:%M"), values=values_of(read_ini()[1])))
+                    speed=dict(write=round(sum(rates) / 2, 1), read=round(read), free=g and g["total"] - g["used"], at=time.strftime("%H:%M"), engine=NAME, values=values_of(read_ini()[1])))
     start_job("Speed test", go, names, 30)
 
+def presets_file(): return PRESETS.with_name("presets-basalt.json") if KIND == "basalt" else PRESETS
+
 def user_presets():
-    try: return json.loads(PRESETS.read_text("utf-8"))
+    try: return json.loads(presets_file().read_text("utf-8"))
     except (OSError, ValueError): return {}
 
 def do_preset(b):
@@ -392,25 +505,26 @@ def do_preset(b):
         p = user_presets()
         if b.get("delete"): p.pop(name, None)
         else: p[name] = dict(about=f"Saved {time.strftime('%d %b %Y')}", values={k: v for k, v in clean(b.get("values")).items() if BY_KEY[k]["group"] != "Model files" and k != "mmproj"})
-        tmp = PRESETS.with_suffix(".tmp"); tmp.write_text(json.dumps(p, indent=2), "utf-8"); os.replace(tmp, PRESETS)
+        tmp = presets_file().with_suffix(".tmp"); tmp.write_text(json.dumps(p, indent=2), "utf-8"); os.replace(tmp, presets_file())
 
 ACTIONS = {"apply": do_apply, "restore": do_restore, "power": do_power, "test": do_test, "preset": do_preset}
 
 def state():
-    raw, text = read_ini(); mid = model_id(text)
-    return dict(model=mid, server=server_state(mid), gpu=gpu(), ram=ram(), values=values_of(text), hash=hashlib.sha256(raw).hexdigest(),
+    follow(); raw, text = read_ini(); mid = model_id(text)
+    return dict(model=mid, engine=NAME, server=server_state(mid), gpu=gpu(), ram=ram(), values=values_of(text), hash=hashlib.sha256(raw).hexdigest(),
                 job=dict(job, seconds=round(time.time() - job["started"]) if job["running"] else 0),
                 backups=list_backups(), presets=[dict(name=n, builtin=True, **p) for n, p in BUILTIN.items()] + [dict(name=n, **p) for n, p in user_presets().items()])
 
-def settings_doc():
-    """The settings tables in README.md, one per group."""
+def settings_doc(kind):
+    """One engine's settings tables for README.md, one per group. Uses the kept copy, so every PC writes the same."""
+    fields = build_fields(None, kind)[0]; engine = "Basalt" if kind == "basalt" else "llama.cpp"
     esc = lambda t: re.sub(r"\s+", " ", str(t)).replace("|", "\\|").replace("<", "&lt;")
     kinds = {"int": "Whole number", "float": "Number", "bool": "On or off", "flag": "On, or leave out", "text": "Text"}
     out = []
     for g in catalog.ORDER:
-        rows = [f for f in FIELDS if f["group"] == g]
+        rows = [f for f in fields if f["group"] == g]
         if not rows: continue
-        out.append(f"<details><summary><b>{g}</b> ({len(rows)})</summary>\n\n| Key | Name in the app | Takes | llama.cpp default | What it does |\n|---|---|---|---|---|")
+        out.append(f"<details><summary><b>{g}</b> ({len(rows)})</summary>\n\n| Key | Name in the app | Takes | {engine} default | What it does |\n|---|---|---|---|---|")
         for f in rows:
             takes = "Not editable" if f.get("locked") else ", ".join(f["choices"]) if f["type"] == "choice" else kinds[f["type"]] + (f", {f['min']:,} to {f['max']:,}" if "max" in f else "")
             text = f["help"] if len(f["help"]) < 320 else f["help"][:300].rsplit(" ", 1)[0] + " ..."
@@ -445,7 +559,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed(): return
         if self.path == "/":
-            return self.reply(200, PAGE.replace("__TOKEN__", TOKEN).replace("__FIELDS__", json.dumps(FIELDS).replace("<", "\\u003c")), "text/html")
+            follow(); about = dict(engine=NAME, file=INI.name, llama=KIND == "llama", extra=["prefill", "Prompt chunk"] if KIND == "basalt" else ["n-cpu-moe", "RAM layers"],
+                                   main=[f["key"] for f in (TUNED_BASALT if KIND == "basalt" else TUNED) if f.get("main")])
+            return self.reply(200, PAGE.replace("__TOKEN__", TOKEN).replace("__APP__", json.dumps(about)).replace("__FIELDS__", json.dumps(FIELDS).replace("<", "\\u003c")), "text/html")
         if self.path == "/api/ping": return self.reply(200, {"app": "qwen4-tuner", "build": BUILD})
         if self.path == "/api/state":
             try: return self.reply(200, state())

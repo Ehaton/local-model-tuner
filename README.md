@@ -1,14 +1,15 @@
-# Llama.cpp Local Model Controller
+# Local Model Controller
 
-A local Windows app for changing the settings of a llama.cpp server that runs Qwen4. On the desktop it's called **Qwen4 Settings**.
+A local Windows app for changing the settings of the server that runs Qwen4: [Basalt](https://github.com/dunkman/Basalt-Ampere) or llama.cpp. On the desktop it's called **Qwen4 Settings**.
 
 ![The app: graphics memory, presets and the essential settings](docs/overview.jpg)
 
-- Shows **every option your llama.cpp has**, 268 in the current build. It reads them from the engine itself, so a llama.cpp update brings its new settings along.
-- Edits `%USERPROFILE%\qwen4\models.ini`, and only the lines you change. Comments and order stay.
+- Follows `engine.txt` in the Qwen4 folder: `basalt` or `llama`. Switch engines and the page switches along.
+- Shows **every option your engine has**: 232 for Basalt, 268 for llama.cpp. It reads them from the engine itself, so an update brings its new settings along.
+- Edits only what you change, in `basalt.json` or `models.ini`. Order stays, and so do comments in `models.ini`.
 - Backs up every save first. If the model won't load with the new settings, the old ones come back.
 - Runs on `127.0.0.1:18437`, only while its window is open. It closes itself about 4 minutes after.
-- No installs. Needs only Python 3.
+- No installs. Needs only Python 3.11 or newer.
 
 ## Using it
 
@@ -20,6 +21,8 @@ A local Windows app for changing the settings of a llama.cpp server that runs Qw
 | ![Failed save](docs/failed-save.jpg) | **A save that fails.** What went wrong in the server's own words, what was kept, and what to try. Your edits stay on the page |
 | ![Light mode](docs/light.jpg) | **Light mode.** Follows Windows |
 
+The screenshots show llama.cpp. With Basalt the page looks the same, with Basalt's own settings.
+
 The speed and memory figures on the built-in presets were measured on one PC: a 24 GB RTX 3090 with 32 GB of RAM. Run a speed test for your own.
 
 ## Set up
@@ -29,10 +32,12 @@ It expects a `qwen4` folder with:
 
 | Item | Purpose |
 |---|---|
-| `models.ini` | The settings. See `models.example.ini` |
+| `engine.txt` | One word: `basalt` or `llama`. Without it, llama.cpp is used |
+| `basalt.json` | Basalt's settings. See `basalt.example.json` |
+| `models.ini` | llama.cpp's settings. See `models.example.ini` |
 | `engine\llama-server.exe` | llama.cpp. Its `--help` supplies the list of settings |
-| `start-qwen4.ps1`, `stop-qwen4.ps1` | Start and stop the server on port 18435 |
-| `server.log` | Read after a failed save, to say why |
+| `start-qwen4.ps1`, `stop-qwen4.ps1` | Start and stop the chosen engine on port 18435. The start script also says where Basalt is, in single quotes |
+| `server.log`, `server.out.log` | Read after a failed save, to say why |
 | Scheduled task `Qwen4 for Hermes` | Runs the start script |
 
 After updating the app, just open it again: a new copy replaces an older one that's still running. An app window that was already open then asks to be reopened.
@@ -56,20 +61,26 @@ After changing `hermes-plugin`, run the script again. A changed `plugin_api.py` 
 ```mermaid
 flowchart LR
   page["Page<br>index.html"] -- "changes" --> app["app.py<br>127.0.0.1:18437"]
-  help["llama-server --help"] --> cat["catalog.py"] --> app
-  app -- "backup, then edit" --> ini["models.ini"]
-  app -- "restart and check" --> server["llama-server<br>127.0.0.1:18435"]
+  pick["engine.txt"] --> app
+  help["Basalt's schema, or<br>llama-server --help"] --> cat["catalog.py"] --> app
+  app -- "backup, then edit" --> ini["basalt.json or models.ini"]
+  app -- "restart and check" --> server["Basalt or llama-server<br>127.0.0.1:18435"]
   ini --> server
 ```
 
 **Saving**
 1. Check every value: type, range, allowed choices, and that files exist.
-2. Refuse if `models.ini` changed since the page loaded. Ask first if Qwen4 is answering something.
-3. Copy `models.ini` to `backups`, then replace it in one step.
+2. Refuse if the settings file changed since the page loaded. Ask first if Qwen4 is answering something. With Basalt, also have `basalt config check` read the new file.
+3. Copy the settings file to `backups`, then replace it in one step.
 4. Restart the server and send a one-line message to prove the model loads.
 5. If that fails, put the old file back, restart, and check again.
 
 If Qwen4 is off, it stops after step 3.
+
+**How settings map to `basalt.json`**
+- A setting goes into the first real model under `models`. The `server` and `engine` sections are left alone.
+- "Use default" removes it, so Basalt uses its own default.
+- Each engine has its own presets and backups.
 
 **How settings map to `models.ini`**
 - A key is a llama.cpp option without its leading dashes: `--ctx-size 131072` becomes `ctx-size = 131072`.
@@ -81,6 +92,7 @@ If Qwen4 is off, it stops after step 3.
 **Listed but not editable**, with the reason shown in the app:
 - Options the main server controls, such as `host`, `port` and `models-max`. llama.cpp drops them from a model's section, so they belong in `start-qwen4.ps1`.
 - Secrets, such as `api-key` and `hf-token`. The app never shows or stores them.
+- For Basalt: settings for other models, for testing Basalt itself, and the model name Hermes asks for.
 - Commands such as `version`, options llama.cpp has removed, and shortcuts that switch to a different model.
 
 **Safety**
@@ -108,15 +120,15 @@ Ideas and rules came from these. No code was copied:
 
 | File | What it does |
 |---|---|
-| `app.py` | Local web server, `models.ini` edits, backups, restarts. `TUNED` holds the friendlier names, advice and safe ranges |
-| `catalog.py` | Turns `llama-server --help` into the list of settings: types, groups, warnings, and what can't be edited |
+| `app.py` | Local web server, edits, backups, restarts. `TUNED` and `TUNED_BASALT` hold the friendlier names, advice and safe ranges |
+| `catalog.py` | Turns the engine's own description into the list of settings: types, groups, warnings, and what can't be edited |
 | `index.html` | The page |
 | `hermes-plugin`, `install-hermes-plugin.ps1` | The Hermes page, its small backend, and the script that installs both |
-| `llama-help.txt` | A copy of the help text, used by the tests and when the engine can't be read |
-| `test_app.py` | Checks, on a copy of `models.example.ini`. They never touch Qwen4 |
+| `llama-help.txt`, `basalt-settings.json` | Copies of each engine's list, used by the tests and when the engine can't be read |
+| `test_app.py` | Checks, on copies of the example files. They never touch Qwen4 |
 
 - Run the checks: `python test_app.py`
-- After a llama.cpp update, refresh the copy and the tables below: `python catalog.py --snapshot %USERPROFILE%\qwen4\engine\llama-server.exe`
+- After an engine update, refresh its copy and the tables below: `python catalog.py --snapshot-basalt <Basalt's folder>`, or `python catalog.py --snapshot %USERPROFILE%\qwen4\engine\llama-server.exe`
 - Changes to any file take effect the next time the app or the Hermes page is opened.
 
 To try it without touching the real server, point these at a copy:
@@ -124,15 +136,17 @@ To try it without touching the real server, point these at a copy:
 | Variable | Default | Meaning |
 |---|---|---|
 | `QWEN4_DIR` | `%USERPROFILE%\qwen4` | The folder above |
-| `QWEN4_PORT` | `18435` | The llama.cpp server's port |
+| `QWEN4_PORT` | `18435` | The model server's port |
 | `QWEN4_TASK` | `Qwen4 for Hermes` | The scheduled task. Empty runs `start-qwen4.ps1` directly |
 | `TUNER_PORT` | `18437` | The app's port |
 
 ## Every setting and its key
 
-Descriptions are llama.cpp's own, except for the settings this app explains itself. Made by `catalog.py`, so don't edit the tables by hand.
+Descriptions are the engines' own, except for the settings this app explains itself. Made by `catalog.py`, so don't edit the tables by hand.
 
-<!-- settings:start -->
+### llama.cpp
+
+<!-- llama:start -->
 <details><summary><b>Graphics card and memory</b> (28)</summary>
 
 | Key | Name in the app | Takes | llama.cpp default | What it does |
@@ -499,4 +513,332 @@ Descriptions are llama.cpp's own, except for the settings this app explains itse
 
 </details>
 
-<!-- settings:end -->
+<!-- llama:end -->
+
+### Basalt
+
+<!-- basalt:start -->
+<details><summary><b>Graphics card and memory</b> (25)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `vram-reserve-mib` | Graphics memory kept free | Whole number, 256 to 16,384 | unset: each model's own spare (700 on Flash-Next, which lowe | Basalt fills the rest of the card with the model. Raise this if other apps need the card. Answers then get slower. |
+| `idle-unload` | Free the card after | Number, 60 to 86,400 | off | The next message then takes about 30 seconds longer, while the model loads. |
+| `prefill` | Prompt chunk | Text | auto | How many tokens are read at a time. 8192 read long chats fastest on this PC. |
+| `resident-budget-gib` | Model parts kept in RAM | Number, 0 to 24 | auto | More can speed up writing, but this PC needs its RAM for other apps. 1 left about 6 GB free here. |
+| `max-running` | Chats at once | Whole number, 1 to 8 | 1 | How many replies the model writes at the same time. The others wait their turn. **Warning: More than one chat at once hasn't been tested with this model on this card, and it uses more graphics memory.** |
+| `min-free-vram-wait` | Min free VRAM wait | Number | 15 | How long a load waits for the VRAM to come back above `min-free-vram-mib` before it answers 503; the same wait covers a wake from sleep. `0` waits without a limit: the request holds its model's turn until the memory is free, so what ends it is the memory or the server shutting down, not a ceiling. memory floors |
+| `gpu` | GPU | Text | GPU 0 alone | Cards, numbered as `nvidia-smi`. The first is the main card; `all` is every visible card in order. Unset with more cards visible: one warning at start. `basalt` and `basalt-bench` take it too. GPUs |
+| `gpu-mode` | GPU mode | Text | none | What the cards do together. Required when `gpu` names two or more cards, an error with one. `basalt` and `basalt-bench` take it too. GPUs |
+| `gpu-share` | GPU share | Text | by the mode | Relative shares, one positive number per card in the order of `gpu`. `basalt` and `basalt-bench` take it too. GPUs |
+| `min-free-vram-mib` | Min free VRAM | Whole number | off | Load an unloaded model only when this much VRAM is free; else 503. |
+| `kv-resident` | KV resident | Text | 0 | Qwen3.8-Flash-Next, Qwen4-35B-A3B and Qwen3.8-27B: keep N cells of KV in VRAM and the rest in pinned RAM (`int8`, `k8v5` and `nvfp4` slots share batch windows on Flash-Next/Qwen4-35B-A3B; Qwen3.8-27B keeps the first N positions on the card and reads the rest over the bus, guide). Mistral 5 Nano: ... |
+| `stall-seconds` | Stall | Whole number | 60 (0 = never) | End the engine when a served request's heartbeat (a token, a prompt chunk, a verify window) stops for this long, so the server starts it again instead of a stuck kernel holding the GPU. Raise it on a pack whose prompt layers read experts from the SSD: such a layer can take longer than a decode ... |
+| `ram-reserve-mib` | RAM reserve | Whole number | 2048 | RAM left free for the rest of the system. The expert tiers take what is above it after the engine's own host buffers, and the serving RAM guard holds it. `0` keeps nothing and turns the guard off. memory floors |
+| `expert-cache` | Expert cache | Text | auto | Expert blobs kept in VRAM. `auto` takes what fits after weights, session and reserve. A count is honoured exactly or the start is refused with a one-line message (what fits, the free VRAM, the reserve); it is never trimmed. |
+| `peer-exclusive` | Peer exclusive | On or off |  | with --resident-experts: experts on the peer are held only there, not also in RAM (less RAM). The peer is filled from the file; swaps move peer-held experts between the GPUs and RAM through host memory. Auto when not set (on only when it keeps every expert off the SSD). |
+| `peer-reserve-mib` | Peer reserve | Text | 600 | VRAM each peer card keeps free (a list gives one value per peer, in `gpu` order) after its experts and prompt buffers. Raise it when the start says the peer's buffers do not fit. GPUs |
+| `peer-adapt-swaps` | Peer adapt swaps | Whole number | adapt-swaps | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Most experts one round swaps into the peer card. |
+| `mmap-experts` | Mmap experts | On or off | off | Qwen3.8-Flash-Next, Qwen4-35B-A3B and Mistral 5 Nano. Use a file mapping instead of the RAM copy (Mistral 5 keeps VRAM homes pinned and backs off-card experts via mmap). The first rounds after a restart run slower while pages fault in, so drop them from benchmarks. |
+| `shared-expert-arena` | Shared expert arena | Text | off | Qwen3.8-Flash-Next and Qwen4-35B-A3B. One shared file for the resident arena across processes (put it on `/dev/shm`). The first engine fills it. Later engines reuse it while the source file is unchanged. After replacing or modifying the pack, use a new arena file. |
+| `resident-cpu-experts` | Resident CPU experts | On or off | off (implied by resident-experts) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. With `mmap-experts`: keep RAM-resident experts in ordinary RAM. |
+| `resident-experts` | Resident experts | On or off | on with a profile | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Keep experts the GPU does not hold in page-locked RAM. Falls back to a file mapping when RAM is short. |
+| `idle-sleep` | Idle sleep | Not editable | off | Sleep after this long idle: VRAM freed, RAM kept, wake in seconds. Linux only. running **Works only on Linux. Use the idle setting that unloads the model instead.** |
+| `release-vram-commit` | Release VRAM commit | Not editable | off | Flash-Next only, Windows. Release eligible GPU eviction backing allocations of at least 64 MiB created after context setup once the model is loaded and between requests. If another program then pushes the engine's VRAM out, the engine can hang. **Only for other models.** |
+| `vram-elastic` | VRAM elastic | Not editable | off | Flash-Next only. Hold the expert cache in segments so `POST /v1/vram` can lend VRAM between requests (queued while a request runs). **Only for other models.** |
+| `vram-segment-mib` | VRAM segment | Not editable | 512 | Flash-Next only. Segment size for `vram-elastic`. **Only for other models.** |
+
+</details>
+
+<details><summary><b>Context and cache</b> (39)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `max-context` | Context length | Whole number, 8,192 to 262,144 | 8192 | How much the model can hold at once. Hermes expects 131,072. If you go lower, change it in Hermes too, or long chats will fail. |
+| `conversation-cache-mib` | Chat cache in RAM | Whole number, 0 to 8,192 | 0 (off) | Lets agents take turns without rereading their whole chat. 0 turns it off. |
+| `conversation-cache-disk-mib` | Chat cache on the SSD | Whole number, 0 to 65,536 | 0 (off) | Holds the chats that don't fit in RAM, so agents resume in about a second. 0 turns it off. **Warning: Keeps chat contents on your SSD, where anything running as you can read them.** |
+| `kv-pool` | KV pool | Text | true | A model with a KV pool backs every slot's cells from one pool, each slot reaching the whole `max-context`. `true`: it grows and shrinks with the conversations. A count (`300000`, `"300k"`, `"1M"`): that many tokens of KV held from start, a floor; above it the pool grows and shrinks as with `true`. ... |
+| `ple-io` | PLE reading | Text | direct | Qwen4-35B-A3B, DeepSeek and Hy4-flash (the models with an n-gram table). `direct`: rows are read from the SSD in 4 KiB reads, so the table takes no RAM of its own; `ram`: the whole table is locked in RAM at start (in transparent huge pages where the system gives them), which reads its rows faster ... |
+| `ple-row-cache` | PLE row cache | Whole number | 1048576 (0 = off) | Qwen4-35B-A3B and DeepSeek V4.1. Bounded cache of fetched n-gram rows with `--ple-io direct`. Row size depends on the pack. The index uses 8 bytes per slot up front; row data is allocated as the cache fills. `--ple-io ram` loads the table instead. |
+| `ple-inflight` | PLE inflight | Whole number | 256 | Qwen4-35B-A3B. Outstanding SSD reads of the n-gram table with `ple-io direct`. |
+| `kv` | KV | Text | Flash-Next fp16, Qwen4-35B-A3B fp16, DeepSeek fp8, Qwen3.8-2 | KV storage. Qwen3.8-27B: `int8` takes about half of `fp16`'s memory per position, `nvfp4` about a quarter. `nvfp4` supports one card, `peer` and `split` and cannot be combined with `kv-resident` (guide). Flash-Next and Qwen4-35B-A3B: `int8` halves VRAM (recommended for Qwen4-35B-A3B; `fp16`, `int8` ... |
+| `kv-disk` | KV disk | Text | none (off) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Back streamed K/V blocks on disk in `DIR` (unbuffered `DirectFile` I/O), keeping only VRAM resident slots, compact scales, and a small staging ring in RAM. Supports `--kv int8` (codes + scales) and unquantized `--kv fp16` (raw FP16 blocks). Requires an explicit ... **Warning: Keeps chat contents on your SSD, where anything running as you can read them.** |
+| `prompt-cache-root` | Prompt cache root | Whole number | 2048 (0 = never) | Checkpoint the end of the system prompt when it is at least this long. |
+| `prompt-cache` | Prompt cache | Whole number | 6 | Conversation checkpoints a conversation keeps, about 118 MB of RAM each on Flash-Next. `0` reads every prompt from the start. |
+| `checkpoint-pool-mib` | Checkpoint pool | Whole number | 4096 | Page-locked RAM the checkpoints of every slot share, held from start (never more than the slots can hold). The pool is capped by the host RAM the load leaves; Flash-Next holds one conversation's checkpoints before its RAM copy, so the slots never take RAM from the experts. Past it the least ... |
+| `conversation-cache-page-lock` | Conversation cache page lock | on, off | on | Page-lock the parked conversation RAM tier. With `"off"` the tier still works and the OS can swap its pages out. |
+| `conversation-cache-prefault-mib` | Conversation cache prefault | Whole number | 0 (off) | Optional background preparation of host buffers for Qwen4 and Mistral 5 conversation parking. The ready and in-flight buffers share the RAM cache budget when enabled. |
+| `conversation-cache-slots` | Conversation cache slots | Whole number | 4 | Most ordinary parked conversations; idle slots have their own count limit within the same RAM budget. |
+| `conversation-cache-min-free-mib` | Conversation cache min free | Whole number | 2560 | Physical RAM kept free when parking. |
+| `conversation-cache-min-tokens` | Conversation cache min tokens | Whole number | 0 | Park only conversations of at least this many tokens. |
+| `conversation-idle-seconds` | Conversation idle | Whole number | 0 (never) | An idle conversation leaves VRAM once it has had no turn for this long: to RAM or the disk tier when one takes it, else it is dropped. Its cells go back to the KV pool and the expert cache. When a running request wants its room, an expired conversation no tier takes is dropped too, where without ... |
+| `conversation-cache-disk-min-tokens` | Conversation cache disk min tokens | Whole number | the model's floor (8192 for most) | Store on disk only conversations of at least this many tokens; RAM parking is unchanged. |
+| `conversation-cache-disk-queue-mib` | Conversation cache disk queue | Whole number | 4096 | RAM limit for queued snapshots, including the one being written. Direct writes from a session bypass this limit; a park the RAM tier cannot hold is written from the session (`conversation-cache-park-mode`). Set `conversation-cache-disk-mib` to 0 to disable disk caching. running |
+| `conversation-cache-eviction` | Conversation cache eviction | lru, value | lru | Which parked conversation leaves the RAM cache first under pressure: the oldest, or the one whose reuse saves the least prompt reading per MiB kept. |
+| `conversation-cache-park-mode` | Conversation cache park mode | auto, stream, image | auto | How a park reaches the disk tier. `auto` streams from the session when the RAM tier cannot hold the image or RAM cannot admit it. It also prefers streaming idle slots on integrated GPUs. `stream` streams wherever the disk tier will take it. `image` holds the whole image in RAM until the writer has it. running |
+| `conversation-cache-dir` | Conversation cache folder | Text | model cache folder | Another folder for the disk tier. |
+| `prompt-cache-every` | Prompt cache every | Whole number | 0 (off) | On one card, keep up to four checkpoints in RAM at multiples of N tokens so a changed message can resume before the edit. Requires `--prompt-cache`. Muse Glimmer needs a multiple of 2048 to align with its prompt chunks. Qwen4-exp packs (Flash-Next, Qwen4-35B-A3B) need every expert in the expert ... |
+| `late-edit-checkpoint` | Late edit checkpoint | On or off | off | Save one earlier boundary for edits near the end of a long text read. Requires one slot, a spare checkpoint and no RAM or disk conversation tier. Mistral 5 Nano uses a completed prompt pass with `prompt-cache-root` from 1 to 256. Muse Glimmer uses the last complete chunk before the turn on one card ... |
+| `no-prompt-split` | No prompt split | On or off |  | Qwen4-35B-A3B peer mode: read long prompts entirely on the main card. The peer still computes its experts' rows. |
+| `rope-scaling` | RoPE scaling | Not editable | model's, else none | Flash-Next and Qwen3.8-27B. Extend past the trained length (Qwen3.8-27B: `--max-context` up to 262,144 x `rope-scale`). Fixed for the run, and it changes every position's rotation, short prompts too (precision). **Only for other models.** |
+| `rope-scale` | RoPE scale | Not editable | model's, else 1 | Flash-Next and Qwen3.8-27B. Factor for `linear` and `yarn`. **Only for other models.** |
+| `rope-freq-base` | RoPE freq base | Not editable | 0 (model's own) | Flash-Next and Qwen3.8-27B. Raw RoPE values. Leave at 0 unless you know them. **Only for other models.** |
+| `rope-freq-scale` | RoPE freq scale | Not editable |  | Flash-Next and Qwen3.8-27B. Raw RoPE values. Leave at 0 unless you know them. **Only for other models.** |
+| `yarn-orig-ctx` | YaRN orig Context | Not editable | 0 (the model's 262144), auto, 1, 32, 1 | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Only for other models.** |
+| `yarn-ext-factor` | YaRN ext factor | Not editable |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Only for other models.** |
+| `yarn-attn-factor` | YaRN attn factor | Not editable |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Only for other models.** |
+| `yarn-beta-fast` | YaRN beta fast | Not editable |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Only for other models.** |
+| `yarn-beta-slow` | YaRN beta slow | Not editable |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Only for other models.** |
+| `no-prompt-skip` | No prompt skip | Not editable | off | DeepSeek only. Run every row through every layer, the last one up to its attention. Slower; the same math. precision **Only for other models.** |
+| `prompt-tight-staging` | Prompt tight staging | Not editable | off | Mistral 5 only. On a card without room for the prompt path's expert staging, try to read a long prompt in chunks, with one staging layer or a layer's experts in slices, before decode windows; with more than 64 experts of a layer off the card, one card and every expert layer MXFP4, only the slices ... **Only for other models.** |
+| `prompt-replay` | Prompt replay | Not editable | off | DeepSeek only. Changes output. A prompt read runs layers 20 to 39 on its last 128 tokens only (and 8 more, which the window rings can step back), with windows clipped there. precision **Only for other models.** **Warning: Changes the model's answers. It hasn't been tested here.** |
+| `short-read` | Short read | Not editable | 64 (0 = off) | Flash-Next only. A fresh part of at most N tokens is read through decode windows. **Only for other models.** |
+
+</details>
+
+<details><summary><b>Answers</b> (10)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `temperature` | Temperature | Number, 0 to 2 | the model file's sampling, else the engine's | Higher gives more varied answers, lower more predictable ones. Hermes can send its own value instead. |
+| `top-p` | Top P | Number, 0.05 to 1 |  | Leaves out unlikely words. |
+| `top-k` | Top K | Whole number, 0 to 200 |  | Picks from this many likely words. 0 means no limit. |
+| `min-p` | Min P | Number, 0 to 1 |  | Drops words far less likely than the best one. |
+| `presence-penalty` | Presence penalty | Number, 0 to 2 |  | Discourages repetition. High values can mix languages. |
+| `fit-max-tokens` | Fit max tokens | On or off | off | Clamp `max_tokens` to the remaining context instead of a 400. |
+| `frequency-penalty` | Frequency penalty | Number |  | Default for a request that leaves the field out. See sampling. |
+| `repetition-penalty` | Repetition penalty | Number |  | Default for a request that leaves the field out. See sampling. |
+| `penalty-last-n` | Penalty last n | Whole number |  | Default for a request that leaves the field out. See sampling. |
+| `seed` | Seed | Whole number |  | Default for a request that leaves the field out. See sampling. |
+
+</details>
+
+<details><summary><b>Thinking and chat format</b> (12)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `reasoning-budget-tokens` | Thinking limit | Whole number, 0 to 65,536 | 0 | Thinking stops here and the answer starts. 0 means no limit. |
+| `chat-template-file` | Chat template file | Text | the pack's template | A chat template on disk used instead of the pack's `tokenizer/chat_template.jinja`, or the bundled one when the pack has none. The dialect stays the pack's: the file has to write the markers the model's own template writes (thinking, tool calls, turn ends) for the reply to be parsed. Refused on a ... |
+| `grammar` | Grammar | On or off | on | Hold tool calls and JSON formats (`json_object`, `json_schema`) to their schema inside the engine. Without it, other JSON formats are refused with 400. |
+| `reasoning-effort` | Reasoning effort | Text | unset (the template's default) | Reasoning effort for requests that name no effort, thinking switch or budget. See sampling. |
+| `terse` | Terse | On or off | off | Append the Qwen Sharp terse block to the prompt of a request that sets no `chat_template_kwargs.terse`; a request's own value wins. Qwen4 only. See sampling. |
+| `reasoning-wrap-up` | Reasoning wrap up | model, bare | model | At the thinking budget, `bare` writes only the closing marker. `model` adds the model's wrap-up sentence if available and it fits. See sampling. |
+| `thinking-loop-tokens` | Thinking loop tokens | Whole number | 256 | End thinking when one token repeats this many times in a row; `0` turns it off. |
+| `thinking-max-codeblocks` | Thinking max codeblocks | Whole number | 0 | End thinking once it completes this many fenced code blocks (` ``` `); `0` turns it off (e.g. `6` to `8`). |
+| `answer-room` | Answer room | Text | auto | Output tokens kept for closing the thinking and the answer: `auto`, or a fixed number (`0`: none). See sampling. |
+| `turn-token` | Turn token | Whole number | the pack's | The token that opens a chat turn; checkpoints go at the last one. |
+| `tail-role-token` | Tail role token | Whole number | -1 (off) | A short trailing turn that opens with this token keeps the checkpoint in front of it. |
+| `script-filter` | Script filter | auto, ban-cjk, ban-latin, off | off | Suppress cross-lingual script leakage (CJK, Hangul, Kana, Cyrillic, Thai, Arabic, Hebrew, Devanagari) in `--serve` without touching the unhit hot path (hits incur one masked redraw): `auto` applies a `-10` logit penalty on scripts absent from the system/last user turn with adaptive unlock. If the ... **Warning: Changes the model's answers. It hasn't been tested here.** |
+
+</details>
+
+<details><summary><b>Guessing ahead</b> (10)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `mtp-window` | MTP window | Whole number | 32768 (0 = all) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. The MTP drafter attends to the last N cells. |
+| `suffix-draft` | Suffix draft | Whole number | 3 (0 = the drafter only) | Every model but GLM, Mistral 5 Nano and Muse Glimmer 1.5. Prompt lookup: fill a window from an earlier repeat of at least N tokens. Its index takes host RAM by `max-context`: 64 MiB per slot at 262,144 tokens. |
+| `spec` | Guessing | Whole number | 8 (MTP; 4 on Mistral 5 Nano), 8 with --suffix-draft or 6 wit | Verify windows of at most N tokens (Qwen3.8-27B: up to 16, or 32 with the UBTree drafter). `0` or `1` turns it off. |
+| `drafter` | Drafter | mtp, dflash2, dmtp | dmtp on one card or beside a peer when the pack has its sect | A pack with both an MTP and a DFlash 2 block drafter (Qwen4-35B-A3B): which one drafts. `dmtp`: the MTP drafts the first token and a DFlash 2 block the rest behind it; `dmtp` does not run with a layer split or `gpu-mode tensor`. |
+| `dmtp-weights` | DMTP weights | bf16, nvfp4 |  | the dmtp drafter's projections: nvfp4 (default) or bf16 (an A/B arm) |
+| `draft-vocab` | Draft vocab | Text | Inkling 2 Mini: the shipped data/draft-vocab/inkling2-dflash | The token list the drafter's head scores. Inkling 2 Mini and Mistral 5 Nano: a text list of ids (the DFlash 2 drafter's, the MTP block's), `none` scores the whole vocabulary. Qwen4-35B-A3B: int32 ids (the converter's `--draft-vocab` form, checked at start) in place of the pack's `mtp/draft_vocab`; ... |
+| `draft-log` | Draft log | Text |  | One line per verify window (width, accepted, time), and a `K` line each time prompt lookup skips the drafter launch (match, proposals, window). **Warning: Writes details of every chat to disk.** |
+| `draft-experts` | Draft experts | Not editable | DeepSeek 32; ERNIE-5.5-Flash sized by the main card's free V | DeepSeek and ERNIE-5.5-Flash. DeepSeek: experts each drafter stage keeps (`0` = all 128). ERNIE-5.5-Flash: hot drafter experts each stage caches on the main card (`0`: none; a larger value is 128; a negative one is the default). **Only for other models.** |
+| `relaxed-drafting` | Relaxed drafting | Not editable | off | Flash-Next only. Changes output. Under sampling, keeps a draft the model gives probability P or more. Greedy, `logit_bias`, JSON and tool calls stay exact. precision **Only for other models.** **Warning: Changes the model's answers. It hasn't been tested here.** |
+| `mtp-max-t` | MTP max t | Not editable | 0 (= spec) | Flash-Next only. Caps the MTP's own windows. **Only for other models.** |
+
+</details>
+
+<details><summary><b>Processor</b> (7)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `pool-balance` | Pool balance | Whole number | off | With `gpu-mode pool`: the replica holding a prompt's head keeps the request only while it runs at most N more requests than the least busy replica (`0` = always the least busy). Off keeps it while it has a free slot, which can leave siblings idle when every prompt shares a long head (an agent's ... |
+| `adapt-every` | Adapt every | Whole number | 1 on a server, 4 with gpu-mode split (0 = off) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. An adaptive round every N windows. adaptive |
+| `adapt-decay` | Adapt decay | Number | 0.85 (0.7 with gpu-mode split) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Factor applied to routing counts after each round. adaptive |
+| `prefill-cpu-share` | Prefill CPU share | Number | 0.6 | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Share of streamed prompt experts the CPU computes. Fixed, so output is the same run to run. |
+| `adapt-swaps` | Adapt swaps | Whole number | 96 (0 = off) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Most experts one round swaps into the main GPU. adaptive |
+| `pool-workers` | Pool workers | Whole number |  | CPU expert pool worker count. Auto when not set: every physical core except the one the host loop spins on (on a hybrid CPU, with --pool-affinity auto: P-cores minus 1 plus the E-cores, or fewer, down to half the E-cores, so that an eighth of the logical CPUs (at least two) stay free; p-cores: ... |
+| `pool-affinity` | Pool affinity | auto, p-cores, all |  | Cores counted for automatic pool sizing (and on hybrid CPUs, p-cores restricts workers to the performance cores): all (physical cores), auto (default, P-cores and E-cores, unpinned) or p-cores (P-cores only). Each count excludes one core for the host. On non-hybrid CPUs all modes count the same ... |
+
+</details>
+
+<details><summary><b>Pictures and video</b> (5)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `vision` | Vision | Text | off | Image input. A GPU number runs a sidecar on that card (a slice of its expert cache). `cpu` is slow. Needs a model with a vision projector. 32 MiB and 64 megapixels per image. running |
+| `vision-exe` | Vision program | Text | none | The sidecar encoder executable of a GPU-number or `cpu` `vision`. Default: `basalt-vision` (with the engine's suffix, `.exe` on Windows) beside the engine binary. |
+| `vision-cache-mib` | Vision cache | Whole number | 1024 | Server cache for encoded images and videos per encoder. Raise it above the combined embedding size to reuse long videos. Active requests can exceed this budget. Zero drops entries after use. With `media-cache` on, verified bytes also occupy RAM. The engine handle cache has its own limit. |
+| `media-cache` | Media cache | On or off | off | With `vision` `dynamic`: an image seen before is sent to the engine as the embeddings it still holds, not encoded again, when the engine supports it. |
+| `video-max-tokens` | Video max tokens | Whole number | the model's own video budget, else 8192 | The most image tokens one video takes over all its frames. Video needs `vision` and FFmpeg 6, 7, 8 or 9 on the machine. running |
+
+</details>
+
+<details><summary><b>Model files</b> (5)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `model` | Model | Text | required | The `.basalt` file: weights, tokenizer, chat template, drafter, vision projector and default sampling. |
+| `expert-profile` | Expert profile | Text | data/profiles/&lt;arch>-&lt;layers>x&lt;experts>.prof | Which experts start in VRAM. |
+| `expert-profile-save` | Expert profile save | Text | off | Qwen4-35B-A3B, Flash-Next and DeepSeek-V4.1. Save learned placement on exit and between requests for the next start. Qwen4 ranks resident experts first. DeepSeek counts decode lookups and reorders only experts of equal size in the same layer. On DeepSeek an explicit `--expert-profile` takes ... |
+| `expert-profile-save-every` | Expert profile save every | Number | 10 (0 = on exit only) | Minimum minutes between saves. A periodic save waits for the last active request to finish. Zero saves on exit only. |
+| `alias` | Alias | Not editable | name in the file | The model name the API reports. **Hermes asks for the model by this name, so changing it here would cut Hermes off.** |
+
+</details>
+
+<details><summary><b>Adapters</b> (10)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `loop` | Loop | Text | off | Qwen4-35B-A3B loop adapter directory or safetensors file. **Warning: Changes the model's answers. It hasn't been tested here.** |
+| `loop-depth` | Loop depth | Whole number | adapter | Core passes up to the trained depth. |
+| `loopcd-omega` | LoopCD omega | Number | 0 | LoopCD guidance weight. Zero turns it off. |
+| `loopcd-ref` | LoopCD ref | Text | first | Compare to the first or penultimate pass. |
+| `loopcd-outlier-thresh` | LoopCD outlier thresh | Number | 8 | LoopCD outlier threshold. Zero turns it off. |
+| `lptune` | LPTune | On or off | off | Qwen4-35B or Qwen3.8-27B on one GPU. Applies one live recurrent edit per response and reuses only matching prefill checkpoints. **Warning: Changes the model's answers. It hasn't been tested here.** |
+| `lptune-file` | LPTune file | Text | beside the pack | The published Qwen4-35B or Qwen3.8-27B Efficient tensor file for --lptune. |
+| `lptune-strength` | LPTune strength | Number | 1 | Finite nonnegative LPTune strength. Zero bypasses the edit. |
+| `ablate` | Ablate | Text | off | Flash-Next and Qwen4-35B-A3B: a `controlvector` GGUF of `direction.&lt;layer>` unit rows at layers 1 to the last (layer 0 carries none), projected out of the stream after the FFN write (`h &lt;- h - (h.v) v`). Muse Glimmer 1.5: an OpenUncensored `abliteration_edit.safetensors` of ... **Warning: Changes the model's answers. It hasn't been tested here.** |
+| `adapter` | Adapter | Not editable | off | Flash-Next, Qwen4-35B-A3B, Muse Glimmer 1.5, Mistral 5 Nano and DeepSeek 4.1. A LoRA adapter or a control vector beside the model; with `base` in place of `model`, a model name of its own (adapters). **Can hold several values, so edit it in basalt.json.** |
+
+</details>
+
+<details><summary><b>Server</b> (46)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `mock-engine` | Mock engine | Not editable | off | Run a scripted engine instead of a model, for clients and tests; `model` is not needed. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `pool-spread` | Pool spread | Not editable | off | In request pools, route requests without a session ID by load first (a replica with room and no prompt read first), with prompt-prefix matching as the tie-break. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `image-url-host` | Image address host | Not editable | none | Allow `http(s)` image URLs on this host from other machines. image sources **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `image-dir` | Image folder | Not editable | none | Allow image files under this directory from other machines. image sources **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `image-remote-only` | Image remote only | Not editable | off | Treat this machine's requests as remote too. image sources **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `host` | Host | Not editable | 127.0.0.1 | Listen address. `0.0.0.0` serves the network; never without `api-key`. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `script` | Script | Not editable | a short greeting | The mock engine's answers, in turn; the last one repeats. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `port` | Port | Not editable | 8080 | TCP port. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `listen-fd` | Listen fd | Not editable | none | Serve on the listening TCP socket open on this descriptor (systemd socket activation passes `3`) instead of binding `host` and `port`. Anything else stops the start. `web-port` still binds its own port. Linux only. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `web-host` | Web host | Not editable | 127.0.0.1 | The page's listen address. Needs `web-port`. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `web-port` | Web port | Not editable | none (one port) | The page's own port. The page, its data, `/status` and the model controls listen on `web-host`/`web-port` and the client APIs (`/v1/*`, Anthropic, Kobold, `/metrics`) on `host`/`port`; each answers 404 for the other's routes, `/health` answers on both, and `api-key` guards both. Omitted: one port ... **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `tokenizer` | Tokenizer | Not editable | pack/full/tokenizer | The mock engine's tokenizer (a byte tokenizer if absent). **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `open` | Open | Not editable | off | Open the web page when ready. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `more-samplers` | More samplers | Not editable | off | `on`: a request may set `tfs`, `typical`, `top_a`, `xtc_*`, `dynatemp_*` and `smoothing_*` (they need `top_k` 1 to 64); off: such a request gets a 400. sampling **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `gbnf-grammar` | Gbnf grammar | Not editable | off | `on`: a request on any generation API may hold its text to its own `grammar` (GBNF) or `grammar_schema` (a JSON schema); off: such a request gets a 400. The grammar of tools and response formats is `grammar`'s either way. sampling **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `allowed-host` | Allowed host | Not editable | none | Also answer to this `Host` name; `"*"` turns the check off. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `cors-origin` | CORS origin | Not editable | none | Let web pages from this origin call `/v1/*`. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `session-headers` | Session headers | Not editable | none | HTTP headers read first for a request's session id, before the built-in list (`x-opencode-session-id`, `x-session-id`, `x-claude-code-session-id` and others); the request body's `session_id` comes last. The id picks the slot that keeps the conversation. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `max-payload-mib` | Max payload | Not editable | 256 | Largest request body the server reads; a bigger one gets a 413. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `debug` | Debug | Not editable | off | One log line per request, and the raw model text. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `request-lines` | Request lines | Not editable | off | Echo the per-request summary on stdout. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `log-colors` | Log colors | Not editable | auto | ANSI colors in the server console log: `auto` colors a terminal unless `TERM=dumb` or `NO_COLOR` is set, `on` always colors, and `off` turns colors off. Overrides `BASALT_LOG_COLORS`. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `lazy` | Lazy | Not editable | off | Start unloaded; load on the first request. Drops a sidecar encoder. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `model-cache-mib` | Model cache | Not editable | off | Park a model the router switches away from in RAM, up to this many MiB over all parked models (least recently used out first), so switching back is a RAM copy and not an SSD load. Several models and Linux only. models **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `max-loaded-models` | Max loaded models | Not editable | 1 | The most models loaded at once. A request for a loaded model runs at once; one for another model loads it, first ending the models on its cards and, with the count full, the least recently used idle one. Two loaded models never share a card. models **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `max-queue` | Max queue | Not editable | off | The most requests waiting for their model's turn; one more gets a 429 with `Retry-After`. models **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `queue-timeout` | Queue timeout | Not editable | off | The longest a request waits for its model's turn; then it gets a 503 with `Retry-After`. models **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `tfs` | Tfs | Not editable | the model file's sampling, else off | Default for a request that leaves the field out; needs `more-samplers` `on` when it switches the sampler on. Ranges: sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `typical` | Typical | Not editable |  | Default for a request that leaves the field out; needs `more-samplers` `on` when it switches the sampler on. Ranges: sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `top-a` | Top a | Not editable |  | Default for a request that leaves the field out; needs `more-samplers` `on` when it switches the sampler on. Ranges: sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `xtc-threshold` | XTC threshold | Not editable |  | Default for a request that leaves the field out; needs `more-samplers` `on` when it switches the sampler on. Ranges: sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `xtc-probability` | XTC probability | Not editable |  | Default for a request that leaves the field out; needs `more-samplers` `on` when it switches the sampler on. Ranges: sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `dynatemp-min` | Dynatemp min | Not editable |  | Default for a request that leaves the field out; needs `more-samplers` `on` when it switches the sampler on. Ranges: sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `dynatemp-max` | Dynatemp max | Not editable |  | Default for a request that leaves the field out; needs `more-samplers` `on` when it switches the sampler on. Ranges: sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `dynatemp-exponent` | Dynatemp exponent | Not editable |  | Default for a request that leaves the field out; needs `more-samplers` `on` when it switches the sampler on. Ranges: sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `smoothing-factor` | Smoothing factor | Not editable |  | Default for a request that leaves the field out; needs `more-samplers` `on` when it switches the sampler on. Ranges: sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `smoothing-curve` | Smoothing curve | Not editable |  | Default for a request that leaves the field out; needs `more-samplers` `on` when it switches the sampler on. Ranges: sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `thinking-temperature` | Thinking temperature | Not editable | the model file's sampling, else off | Default `thinking_temperature` for a request that leaves it out: the thinking block's temperature; `temperature` applies after `&lt;/think>`. See sampling. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `force-call-on-reopen` | Force call on reopen | Not editable | off | For a model that thinks in blocks: when tools are offered and it opens a second thinking block before saying anything or calling a tool, close the block and force a call, as `tool_choice` `required` would. Off: the model decides. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `totals-file` | Totals file | Not editable | &lt;config>.totals.json next to the config; with several mod | File that keeps the request and token counts across restarts. `none` or `off`: not kept. With no config file and no `totals-file`, the counts are not kept either. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `health-loading` | Health loading | Not editable | 200 | The answer of `GET /health` while a model loads (the start-up load, a swap, a wake): `200` answers 200 with `"loaded": false` and the load's percent; `503` answers 503 with the same fields plus `progress` (0..1) and `message`, for a proxy in front that takes any 200 as ready. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `totals-reset` | Totals reset | Not editable | off | Start the totals fresh: the current file moves to `.prev.json`. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `cost-in` | Cost in | Not editable | 0 | Price of a million input and output tokens, for the dollar figure in the totals. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `cost-out` | Cost out | Not editable |  | Price of a million input and output tokens, for the dollar figure in the totals. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `cost-cache-write` | Cost cache write | Not editable | cost-in | Price of a million new (written) and reused (cache-hit) input tokens. A price given on the command line wins over the one saved in the totals file; `POST /api/pricing` changes them while the server runs. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+| `cost-cache-hit` | Cost cache hit | Not editable |  | Price of a million new (written) and reused (cache-hit) input tokens. A price given on the command line wins over the one saved in the totals file; `POST /api/pricing` changes them while the server runs. **Belongs to the main server, not one model. Set it under server in basalt.json.** |
+
+</details>
+
+<details><summary><b>Logs</b> (8)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `stats` | Stats | On or off |  | Per-token wall time, host phases and the pool's breakdown. |
+| `profile` | Profile | On or off |  | GPU stage times per request. Not for A/B timing. |
+| `wait-stats` | Wait stats | On or off |  | Host wait times in the decode loop. |
+| `gap-warnings` | Gap warnings | Text |  | A warning line per decode gap over N ms (default 50), naming its cause; `all` drops the per-slot limit; at most 1000 lines an hour, then one capped line. `basalt serve --debug` turns it on. |
+| `trace-ring` | Trace ring | Text |  | Flight recorder: keeps the last S s of trace events in RAM (default 10, at most 60), dumped to a JSON file by `POST /v1/trace`; the dumps open in ui.perfetto.dev. `basalt serve --debug` turns it on. |
+| `trace-dir` | Trace folder | Text |  | Where the trace dumps go (default `basalt-traces`). |
+| `trace-gap-ms` | Trace gap | Text |  | A decode gap of MS ms or more dumps the flight recorder on its own too, at most once a minute. |
+| `decode-timing` | Decode timing | On or off |  | Qwen4: decode windows, host phases, adaptive swap bytes and the time to the first token by phase. |
+
+</details>
+
+<details><summary><b>Other</b> (3)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `route-tail-skip` | Route tail skip | Text | off | Flash-Next, Qwen4-35B-A3B, DeepSeek, Hy4-flash and ERNIE-5.5-Flash. Changes output. Skips experts no GPU holds when they rank R or lower in every window entry; alone, R is k-1. Flash-Next and Qwen4-35B-A3B: needs the device MoE tail. precision **Warning: Changes the model's answers. It hasn't been tested here.** |
+| `route-prior` | Route prior | Text | off | Flash-Next, Qwen4-35B-A3B, DeepSeek, Hy4-flash and ERNIE-5.5-Flash. Changes output. Adds LAMBDA to held experts' router scores; alone, LAMBDA is 0.5 (DeepSeek 0.1, Hy4-flash 0.01, ERNIE-5.5-Flash 0.05). Flash-Next and Qwen4-35B-A3B: needs the device MoE tail. precision **Warning: Changes the model's answers. It hasn't been tested here.** |
+| `short-text-guard` | Short text guard | Not editable | off | DeepSeek-V4.1-Flash-1214 only. Changes output. While prompt and reply together are at most 128 tokens, only the first token uses the 22 experts that serve it. Stops short replies that break off or repeat themselves. precision **Only for other models.** **Warning: Changes the model's answers. It hasn't been tested here.** |
+
+</details>
+
+<details><summary><b>Basalt's own tests</b> (52)</summary>
+
+| Key | Name in the app | Takes | Basalt default | What it does |
+|---|---|---|---|---|
+| `tokens` | Tokens | Not editable | required | The prompt as token ids. **For testing Basalt itself, not for everyday use.** |
+| `tokens-file` | Tokens file | Not editable |  | The prompt as token ids. **For testing Basalt itself, not for everyday use.** |
+| `ple-delay-us` | PLE delay us | Not editable | 0 | Fault injection: each n-gram row read completes no earlier than U microseconds. Settings of the table's reads (`ple-io`, `ple-row-cache`, `ple-inflight`) are in configuration. **For testing Basalt itself, not for everyday use.** |
+| `serve` | Serve | Not editable |  | stay resident and take requests on stdin (the server's mode) **For testing Basalt itself, not for everyday use.** |
+| `exp` | Exp | Not editable |  | diagnostics; concur9_logit_hash=1 prints a hash of each accepted row's logits on stderr; beside_loan=1 makes a prompt read beside decoding slots lend cache slots even when the card has room for its buffers **For testing Basalt itself, not for everyday use.** |
+| `gpu-plan` | GPU plan | Not editable |  | Print the `--gpu`, `--gpu-mode` and `--gpu-share` choice as JSON, with what the start would place on each card and in RAM (the memory section), and exit. **For testing Basalt itself, not for everyday use.** |
+| `plan-reclaim-mib` | Plan reclaim | Not editable | none | With `--gpu-plan`: memory per card, in MiB and by `--gpu` number, to count as free on top of what the driver reports, for a start that replaces processes running now (a server it restarts). GPUs **For testing Basalt itself, not for everyday use.** |
+| `stop-eos` | Stop end-of-turn | Not editable | off | Stop at an end-of-turn token. **For testing Basalt itself, not for everyday use.** |
+| `eos-ids` | End-of-turn ids | Not editable | the pack's | The end-of-turn tokens. **For testing Basalt itself, not for everyday use.** |
+| `max-new` | Max new | Not editable | 16 | Tokens to generate. **For testing Basalt itself, not for everyday use.** |
+| `greedy` | Greedy | Not editable | on | Argmax decoding. **For testing Basalt itself, not for everyday use.** |
+| `dump-residual` | Dump residual | Not editable |  | Write residual or head inputs as f32, for bisecting. **For testing Basalt itself, not for everyday use.** |
+| `dump-routing` | Dump routing | Not editable |  | Routed expert ids and weights per layer and position. **For testing Basalt itself, not for everyday use.** |
+| `no-capture` | No capture | Not editable |  | Run layers directly, not as graphs. Needs `--no-pool`. **For testing Basalt itself, not for everyday use.** |
+| `vision-external` | Vision external | Not editable | off | The server takes images whose embeddings come from `basalt-vision --model FILE` (the server's `vision` with a GPU number starts it). **For testing Basalt itself, not for everyday use.** |
+| `no-pool` | No pool | Not editable |  | Skip the CPU expert pool: the GPU-only floor. **For testing Basalt itself, not for everyday use.** |
+| `dump-mixed` | Dump mixed | Not editable |  | Write residual or head inputs as f32, for bisecting. **For testing Basalt itself, not for everyday use.** |
+| `dump-final-r` | Dump final r | Not editable |  | Write residual or head inputs as f32, for bisecting. **For testing Basalt itself, not for everyday use.** |
+| `stage-timing` | Stage timing | Not editable |  | Per-stage shares by kernel count. Needs `--no-capture`. **For testing Basalt itself, not for everyday use.** |
+| `graph-only` | Graph only | Not editable |  | Time the per-layer `pre` graphs only. **For testing Basalt itself, not for everyday use.** |
+| `gpu-only-full` | GPU only full | Not editable |  | Replay every graph and the head, no pool: the per-token GPU floor. Not with `gpu-mode split`. **For testing Basalt itself, not for everyday use.** |
+| `reproducible` | Reproducible | Not editable |  | Decisions that otherwise follow measured times use fixed costs: the draft policy prices a window by its size's prior shape, batch rounds take their fixed rules, the adaptive tier takes each step at a fixed round (waiting for its copies), the prompt split keeps its first cut, and the expert split ... **For testing Basalt itself, not for everyday use.** |
+| `force-zero-doorbell` | Force zero doorbell | Not editable |  | Scheduling test on a card that cannot hold every expert. The output is wrong by design. **For testing Basalt itself, not for everyday use.** |
+| `ppl-base` | PPL base | Not editable |  | Base file for `ppl=` requests (wikitext KLD), and where `ppl=` and `score=` requests write rows. **For testing Basalt itself, not for everyday use.** |
+| `ppl-out` | PPL out | Not editable |  | Base file for `ppl=` requests (wikitext KLD), and where `ppl=` and `score=` requests write rows. **For testing Basalt itself, not for everyday use.** |
+| `gpu-stages` | GPU stages | Not editable |  | Time each layer's three graphs, print, exit. Not with `gpu-mode split`. **For testing Basalt itself, not for everyday use.** |
+| `diag-batch-check` | Diag batch check | Not editable |  | With N sessions (2 or more: `--max-running N`) and a prompt: every session's windows alone from a fresh start against the same windows in company from a fresh start, bitwise. A control pass then runs the company pass again and must match it (batched decoding). On Qwen4-35B-A3B with a two-card split ... **For testing Basalt itself, not for everyday use.** |
+| `diag-drafter-gpu` | Diag drafter GPU | Not editable |  | DeepSeek: the card the drafter runs on. **For testing Basalt itself, not for everyday use.** |
+| `diag-dump` | Diag dump | Not editable |  | DeepSeek and Inkling 2 Mini: write the drafter's block dumps into DIR (Inkling 2 Mini: `dspark.bin`, the screened picks against the exact head's). **For testing Basalt itself, not for everyday use.** |
+| `diag-fixed-experts` | Diag fixed experts | Not editable |  | Flash-Next: a prompt's experts all run on the GPU and a window's verifiers see none in VRAM, so the CPU pool computes every window row; two placements of the same experts (a split and its `--diag-gpu-same` reference) then compute the same rows. **For testing Basalt itself, not for everyday use.** |
+| `diag-gpu-check` | Diag GPU check | Not editable |  | With `--tokens-file`, `--max-new N` and two or more cards: the prompt and N greedy steps, each step's logits recorded (`--diag-gpu-trace FILE`) or compared with a reference run's (`--diag-gpu-ref FILE`, which feeds the reference's picks so every step sees the same context): bitwise steps, greedy ... **For testing Basalt itself, not for everyday use.** |
+| `diag-gpu-cut` | Diag GPU cut | Not editable |  | With `gpu-mode split`: the first layer of the second card, in place of the cut the shares make. One flag for every model. **For testing Basalt itself, not for everyday use.** |
+| `diag-gpu-ref` | Diag GPU ref | Not editable |  |  |
+| `diag-gpu-same` | Diag GPU same | Not editable |  | Flash-Next with `gpu-mode split` and `--diag-gpu-cut L`: both stages of the split on GPU 0, the split's reference. **For testing Basalt itself, not for everyday use.** |
+| `diag-gpu-trace` | Diag GPU trace | Not editable |  |  |
+| `diag-logits` | Diag logits | Not editable |  | Write each decoded row's logits (f32) to FILE: the prompt's last token and, with `--diag-serial-prompt`, every prompt token; with more than one row a window, no drafting. **For testing Basalt itself, not for everyday use.** |
+| `diag-main-card-bits` | Diag main card bits | Not editable |  | Flash-Next: the other cards' stages run the main card's cuBLAS algorithms and plan by its SM count, so a peer's prompt stages and a split are bitwise against the main card (and `--diag-gpu-same`). A normal run lets each card use its own, which costs nothing and keeps the BF16 KLD level; the flag ... **For testing Basalt itself, not for everyday use.** |
+| `diag-rows` | Diag rows | Not editable |  | Hy4-flash and ERNIE-5.5-Flash: read the prompt in windows of exactly N rows. **For testing Basalt itself, not for everyday use.** |
+| `diag-serial-prompt` | Diag serial prompt | Not editable |  | Run the prompt one token a step through the decode path. **For testing Basalt itself, not for everyday use.** |
+| `diag-teacher` | Diag teacher | Not editable |  | DeepSeek with `--spec-oracle`: teacher-forces the file's tokens and counts differing picks. **For testing Basalt itself, not for everyday use.** |
+| `diag-tensor-link` | Diag tensor link | Not editable | p2p when the cards have peer access both ways, else host | With `gpu-mode tensor`: the link the two cards' all-reduces and logit hand-off use. `p2p` writes into the other card's memory (and fails if CUDA reports no peer access); `host` goes through pinned host memory, which every pair of cards has. For comparing the two on one box. **For testing Basalt itself, not for everyday use.** |
+| `diag-tier-frozen` | Diag tier frozen | Not editable |  | Expert tier: no bus fetches of missed experts and no promotions, so the tier's placement is not moved by those two paths after load (the start, SSD reads, prompt staging and, on some models, KV growth are separate). A repeatability knob for reproducing or bisecting a run, not a way to fit more or ... **For testing Basalt itself, not for everyday use.** |
+| `diag-sleep-refuse` | Diag sleep refuse | Not editable |  |  |
+| `diag-tier-ram` | Diag tier RAM | Not editable | off | Hold N experts per layer in the RAM tier, and at most N per layer in the VRAM tier, whatever fits. For reproducing and bisecting placements. Read by the models that read `--diag-tier-frozen`. **For testing Basalt itself, not for everyday use.** |
+| `diag-tier-vram` | Diag tier VRAM | Not editable |  | Hold N experts per layer in the RAM tier, and at most N per layer in the VRAM tier, whatever fits. For reproducing and bisecting placements. Read by the models that read `--diag-tier-frozen`. **For testing Basalt itself, not for everyday use.** |
+| `diag-tree-verify` | Diag tree verify | Not editable |  | Qwen3.8-27B: also run each plain verify window as a chain-shaped tree window and compare the two. **For testing Basalt itself, not for everyday use.** |
+| `image` | Image | Not editable |  | A picture for the one-shot prompt: its embedding block goes before the prompt token at index N (every `--image` needs an `--image-at`; they rise and stay inside the prompt). `--image-pad-id` is the prompt token that stands for a picture's rows (`--serve`; default the pack's). **For testing Basalt itself, not for everyday use.** |
+| `image-at` | Image at | Not editable |  | A picture for the one-shot prompt: its embedding block goes before the prompt token at index N (every `--image` needs an `--image-at`; they rise and stay inside the prompt). `--image-pad-id` is the prompt token that stands for a picture's rows (`--serve`; default the pack's). **For testing Basalt itself, not for everyday use.** |
+| `image-pad-id` | Image pad ID | Not editable |  | A picture for the one-shot prompt: its embedding block goes before the prompt token at index N (every `--image` needs an `--image-at`; they rise and stay inside the prompt). `--image-pad-id` is the prompt token that stands for a picture's rows (`--serve`; default the pack's). **For testing Basalt itself, not for everyday use.** |
+| `prefill-until` | Prefill until | Not editable |  | Batch the first P prompt positions; run the rest teacher-forced. **For testing Basalt itself, not for everyday use.** |
+| `spec-corrupt` | Guessing corrupt | Not editable |  | Replace every Nth draft with a wrong token, to test rejection. **For testing Basalt itself, not for everyday use.** |
+| `spec-oracle` | Guessing oracle | Not editable |  | With `--spec N` on a pack without a drafter: draft from an expected continuation. The verify exactness test. **For testing Basalt itself, not for everyday use.** |
+
+</details>
+
+<!-- basalt:end -->
