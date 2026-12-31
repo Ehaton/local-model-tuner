@@ -66,6 +66,16 @@ class T(unittest.TestCase):
         self.assertFalse(catalog.risky("parallel", 1) or catalog.risky("cors-origins", "localhost") or catalog.risky("tools", None))
     def test_readme_tables_are_current(self):
         for kind in ("llama", "basalt"): self.assertIn(app.settings_doc(kind), Path(app.HERE / "README.md").read_text("utf-8"), "Run: python catalog.py")
+    def test_turning_on_needs_a_model(self):
+        app.INI.write_text("[m]\nctx-size = 8192\n", "utf-8"); c, b = post("power", {"on": True}); self.assertEqual(c, 400); self.assertIn("Choose a model first", b["error"])
+    def test_start_runs_the_script_when_there_is_no_task(self):
+        done = mock.Mock(returncode=0)
+        with mock.patch("app.subprocess.run", return_value=done) as run, mock.patch.object(app, "get"), mock.patch.object(app, "QWEN", Path("C:/it's here")): app.start_server()
+        cmd = run.call_args[0][0][-1]; self.assertIn("else { & 'C:\\it''s here\\start-qwen4.ps1' -Port", cmd); self.assertIn("Start-ScheduledTask", cmd)
+    def test_setup_scripts_hold_nothing_private(self):
+        for f in ("setup.ps1", "AGENTS.md", "scripts/start-qwen4.ps1", "scripts/stop-qwen4.ps1"):
+            self.assertNotRegex((app.HERE / f).read_text("utf-8"), r"192\.168\.|C:\\Users\\\w|\.ts\.net", f)
+        self.assertIn("$basalt = ''", (app.HERE / "scripts/start-qwen4.ps1").read_text("utf-8"))
     def test_reason_comes_from_the_log(self):
         app.LOG.write_text("0.1 I loading\n0.2 E error while handling argument \"--x\": bad\n", "utf-8"); self.assertIn("handling argument", app.why())
     def test_hermes_backend(self):

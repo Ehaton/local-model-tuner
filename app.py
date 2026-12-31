@@ -17,7 +17,7 @@ LOG, OUT_LOG = QWEN / "server.log", QWEN / "server.out.log"   # Basalt writes to
 PORT = int(os.environ.get("TUNER_PORT", 18437))
 API_PORT = int(os.environ.get("QWEN4_PORT", 18435))
 API = f"http://127.0.0.1:{API_PORT}"
-TASK = os.environ.get("QWEN4_TASK", "Qwen4 for Hermes")   # empty: run start-qwen4.ps1 directly
+TASK = os.environ.get("QWEN4_TASK", "Qwen4 for Hermes")   # without that task, or if empty: run start-qwen4.ps1 directly
 TOKEN = secrets.token_urlsafe(24)
 NOWIN = 0x08000000
 IDLE_EXIT = 240
@@ -91,13 +91,13 @@ def build_fields(engine, kind="llama"):
     return sorted(out, key=lambda f: (catalog.ORDER.index(f["group"]), "locked" in f, rank.get(f["key"], 99))), live
 
 BUILTIN_BASALT = {
-    "Recommended": {"about": "Tested on this PC on 30 Dec 2026", "speed": "About 300", "memory": "23.5 GB at most", "values": {
+    "Recommended": {"about": "Tested on an RTX 3090 on 30 Dec 2026", "speed": "About 300", "memory": "23.5 GB at most", "values": {
         "max-context": 131072, "vram-reserve-mib": None, "resident-budget-gib": 1, "prefill": "8192", "conversation-cache-mib": 1536, "conversation-cache-disk-mib": 8192,
         "idle-unload": 900, "temperature": 0.9, "top-p": 0.95, "top-k": 20, "min-p": 0, "presence-penalty": 0, "reasoning-budget-tokens": 4096}},
     "Share the card": {"about": "Frees graphics memory for other apps", "speed": "About 260", "memory": "About 2.5 GB less", "values": {"vram-reserve-mib": 4096}},
 }
 BUILTIN_LLAMA = {
-    "Recommended": {"about": "Tested on this PC on 29 Dec 2026", "speed": "71 to 85", "memory": "23.4 GB at most", "values": {
+    "Recommended": {"about": "Tested on an RTX 3090 on 29 Dec 2026", "speed": "71 to 85", "memory": "23.4 GB at most", "values": {
         "n-cpu-moe": 12, "ctx-size": 131072, "cache-ram": 2048, "spec-draft-n-max": 2, "threads": 6, "sleep-idle-seconds": 900,
         "temp": 1.0, "top-p": 0.95, "top-k": 20, "min-p": 0, "presence-penalty": 0,
         "reasoning-budget": 8192, "n-predict": 32768, "image-max-tokens": 4096}},
@@ -376,7 +376,8 @@ def live(mid, st):
     except Exception: return None
 _count = None
 
-def stop_server(): ps(f"& '{QWEN / 'stop-qwen4.ps1'}'")
+def quoted(path): return "'" + str(path).replace("'", "''") + "'"
+def stop_server(): ps(f"& {quoted(QWEN / 'stop-qwen4.ps1')}")
 
 def alive():
     try: return EXE in run("tasklist", "/FI", f"IMAGENAME eq {EXE}", "/NH", timeout=10).stdout
@@ -384,8 +385,11 @@ def alive():
 
 def start_server():
     script = QWEN / "start-qwen4.ps1"
-    r = ps(f"Start-ScheduledTask -TaskName '{TASK}' -ErrorAction Stop" if TASK else f"& '{script}' -Port {API_PORT}", timeout=90)
-    if r.returncode and TASK: raise Problem("Windows couldn't start the task that runs the model.")
+    cmd = f"& {quoted(script)} -Port {API_PORT}"
+    if TASK: cmd = f"if (Get-ScheduledTask -TaskName '{TASK}' -ErrorAction SilentlyContinue) {{ try {{ Start-ScheduledTask -TaskName '{TASK}' -ErrorAction Stop }} catch {{ exit 9 }} }} else {{ {cmd} }}"
+    # No pipes here: the engine would inherit them, and this would wait until it stops.
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, creationflags=NOWIN)
+    if r.returncode == 9: raise Problem("Windows couldn't start the task that runs the model.")
     for i in range(60):
         try: get("/health", 2); return
         except Exception: time.sleep(1)
@@ -560,6 +564,7 @@ def do_restore(b):
 
 def do_power(b):
     if b.get("on"):
+        if not {"model", "hf-repo"} & set(values_of(read_ini()[1])): raise Problem("Choose a model first. Open Models, then download one or press Use this model.")
         def on(): start_server(); return dict(message="It's on. The model loads with the first message.")
         start_job("Turning on", on, ["Start the engine"], 5)
     else:

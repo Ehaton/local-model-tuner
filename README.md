@@ -10,7 +10,7 @@ A local Windows app for the models on your own graphics card: tune them, switch 
 - **Every option your engine has:** 232 for Basalt, 268 for llama.cpp. It reads them from the engine itself, so an update brings its new settings along.
 - **Edits only what you change**, in `basalt.json` or `models.ini`, and backs up every save first.
 - Runs on `127.0.0.1:18437`, only while its window is open or a download is running. It closes itself about 4 minutes after.
-- No installs. Needs only Python 3.11 or newer.
+- Needs only Python 3.11 or newer and an engine. No other packages.
 
 ## Using it
 
@@ -30,10 +30,50 @@ A local Windows app for the models on your own graphics card: tune them, switch 
 
 The screenshots use sample data. The speed and memory figures on the built-in presets were measured on one PC: a 24 GB RTX 3090 with 32 GB of RAM. Run a speed test for your own.
 
-## Set up
-Run `powershell -ExecutionPolicy Bypass -File create-shortcut.ps1` once, then open `Local Model Tuner` from the desktop.
+## Install
+For Windows 10 or 11. An NVIDIA card works best; AMD and Intel cards work with llama.cpp, without the graphics memory reading.
 
-It expects a folder `%USERPROFILE%\qwen4` with the items below. That folder keeps its name, because the scheduled task, Hermes' backup and other scripts use it.
+### Let an AI do it
+Give this to an AI assistant that can run commands on your PC, such as Claude Code:
+
+> Install Local Model Tuner on this PC. Follow https://github.com/chad-fiaschetti/-local-model-tuner/blob/main/AGENTS.md and ask me before you download anything.
+
+### Do it yourself
+1. **Install Python** 3.11 or newer, and Git. Then open a new PowerShell window.
+   ```powershell
+   winget install -e --id Python.Python.3.13
+   winget install -e --id Git.Git
+   ```
+2. **Get the app.**
+   ```powershell
+   git clone https://github.com/chad-fiaschetti/-local-model-tuner.git "$env:USERPROFILE\local-model-tuner"
+   cd "$env:USERPROFILE\local-model-tuner"
+   ```
+3. **Get llama.cpp.** On its [releases page](https://github.com/ggml-org/llama.cpp/releases), open the newest release whose name starts with `b` and download the files for your card. Unpack them all into one folder.
+
+   | Card | Files |
+   |---|---|
+   | NVIDIA, driver 580 or newer | `llama-b…-bin-win-cuda-13.5-x64.zip` and `cudart-llama-bin-win-cuda-13.5-x64.zip` |
+   | NVIDIA, older driver | The same two with `cuda-12.4` |
+   | AMD or Intel | `llama-b…-bin-win-vulkan-x64.zip` |
+
+4. **Run setup** with that folder. It checks your PC, copies llama.cpp, makes the settings and adds a desktop shortcut.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File setup.ps1 -LlamaPath "C:\path\to\llama.cpp"
+   ```
+5. **Choose a model.** Open **Local Model Tuner** from the desktop. Under **Models**, paste a Hugging Face address, download a `.gguf` file a few GB smaller than your card's memory, and press **Use this model**.
+6. Press **Turn on**. The model loads with the first message.
+
+Other programs can now use it at `http://127.0.0.1:18435/v1` (OpenAI-compatible), under the name `local-model`.
+
+**Basalt instead, or as well.** It needs an NVIDIA RTX 30 or 40 card. Install it with the quick start of [Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere), then run setup with `-Engine basalt -BasaltPath "C:\path\to\basalt-…"`. Keep the word `basalt` in the path. With both set up, switch at the top of the app.
+
+### Update or remove
+- **Update:** run `git pull` in the app's folder, then `setup.ps1` again with the same options. Your settings stay. Open the app again: the new copy replaces an older one, unless that one is saving or downloading.
+- **Remove:** press **Turn off**, then delete the desktop shortcut, the app's folder and `%USERPROFILE%\qwen4`. That last folder also holds your llama.cpp models.
+
+## The model folder
+`setup.ps1` makes the folder `%USERPROFILE%\qwen4`. The name dates from the app's first model; any model works.
 
 | Item | Purpose |
 |---|---|
@@ -42,13 +82,11 @@ It expects a folder `%USERPROFILE%\qwen4` with the items below. That folder keep
 | `models.ini` | llama.cpp's settings. See `models.example.ini` |
 | `engine\llama-server.exe` | llama.cpp. Its `--help` supplies the list of settings |
 | `models` | llama.cpp's models. Each download gets its own folder |
-| `start-qwen4.ps1`, `stop-qwen4.ps1` | Start and stop the chosen engine on port 18435. The start script also says where Basalt is, in single quotes |
+| `start-qwen4.ps1`, `stop-qwen4.ps1` | Start and stop the chosen engine on port 18435. The start script also says where Basalt is, in single quotes. Setup updates them, unless you remove their first line |
 | `server.log`, `server.out.log` | Read after a failed save, to say why |
-| Scheduled task `Qwen4 for Hermes` | Runs the start script |
+| Scheduled task `Qwen4 for Hermes` | Optional. If it exists, the app starts the model through it. `setup.ps1` doesn't make it |
 
 Basalt's models go in the folder of the model named in `basalt.json`.
-
-After updating the app, just open it again: a new copy replaces an older one, unless that one is saving or downloading. A window that was already open then asks to be reopened.
 
 ## Downloading a model
 1. Open **Models** and paste an address. All of these work: `https://huggingface.co/owner/model`, a link to one file or folder, `owner/model`, or a copied `hf download` command.
@@ -101,6 +139,7 @@ flowchart LR
 | `catalog.py` | Turns each engine's own description into the list of settings, with groups and warnings |
 | `index.html` | The whole page |
 | `hermes-plugin` | The page inside Hermes |
+| `setup.ps1`, `scripts` | Setup, and the start and stop scripts it puts in the model folder |
 | `test_app.py` | Tests. They never touch the real settings, the running model or the internet |
 
 **Saving**
@@ -181,7 +220,7 @@ To try it without touching the real server, point these at a copy:
 |---|---|---|
 | `QWEN4_DIR` | `%USERPROFILE%\qwen4` | The folder above |
 | `QWEN4_PORT` | `18435` | The model server's port |
-| `QWEN4_TASK` | `Qwen4 for Hermes` | The scheduled task. Empty runs `start-qwen4.ps1` directly |
+| `QWEN4_TASK` | `Qwen4 for Hermes` | The scheduled task. Without it, or if empty, the app runs `start-qwen4.ps1` directly |
 | `TUNER_PORT` | `18437` | The app's port |
 
 ## License
