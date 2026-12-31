@@ -1,5 +1,5 @@
 /**
- * Qwen4 Settings in Hermes: a sidebar button and a page.
+ * Local Model Tuner in Hermes: a sidebar button and a page.
  * The page is the app's own index.html in a sealed frame. It can't reach the network or Hermes:
  * it only sends messages here, and this file passes the allowed ones to dashboard/plugin_api.py.
  */
@@ -7,9 +7,9 @@ import { Button, PALETTE_AREA, ROUTES_AREA, SIDEBAR_NAV_AREA, host } from '@herm
 import { useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
-const ID = 'qwen4-settings'
-const PATH = '/qwen4-settings'
-const ACTIONS = ['apply', 'restore', 'power', 'test', 'preset']
+const ID = 'local-model-tuner'
+const PATH = '/local-model-tuner'
+const ACTIONS = ['apply', 'restore', 'power', 'test', 'preset', 'engine', 'lookup', 'download', 'transfer']
 const COLORS = { card: '--ui-bg-card', bg: '--ui-bg-input', ink: '--ui-text-primary', soft: '--ui-text-secondary', line: '--ui-stroke-secondary', accent: '--ui-accent' }
 let draft = {} // unsaved changes, so opening a chat and coming back doesn't lose them
 
@@ -68,7 +68,8 @@ function Page({ ctx }) {
   useEffect(() => {
     if (!html || !frame.current) return undefined
     const el = frame.current
-    const send = m => el.contentWindow && el.contentWindow.postMessage({ qwen4: 1, ...m }, '*')
+    const onReload = () => { draft = {}; setHtml(''); setAttempt(n => n + 1) }
+    const send = m => el.contentWindow && el.contentWindow.postMessage({ tuner: 1, ...m }, '*')
     const theme = () => {
       const t = readTheme(el.parentElement)
       el.style.colorScheme = t.scheme // a frame is see-through only when both sides agree on light or dark
@@ -76,12 +77,13 @@ function Page({ ctx }) {
     }
     const onMessage = async e => {
       const m = e.data
-      if (e.source !== el.contentWindow || !m || m.qwen4 !== 1) return
+      if (e.source !== el.contentWindow || !m || m.tuner !== 1) return
       if (m.type === 'ready') send({ type: 'init', theme: theme(), keep: { speeds: ctx.storage.get('speeds') || [], draft } })
       if (m.type === 'keep' && m.keep) {
         draft = m.keep.draft || {}
         ctx.storage.set('speeds', (m.keep.speeds || []).slice(0, 6))
       }
+      if (m.type === 'reload') return onReload() // the engine changed, and its page has other settings
       if (m.type === 'call') {
         if (m.path !== 'state' && !ACTIONS.includes(m.path)) return
         try {
@@ -123,21 +125,21 @@ function Page({ ctx }) {
   return jsx('div', {
     style: { height: '100%', width: '100%', overflow: 'hidden' },
     children: html
-      ? jsx('iframe', { ref: frame, title: 'Qwen4 Settings', sandbox: 'allow-scripts allow-forms', referrerPolicy: 'no-referrer', style: { width: '100%', height: '100%', border: 0, display: 'block' } })
-      : jsx('div', { style: { padding: 24, color: 'var(--ui-text-secondary)' }, children: 'Opening Qwen4 Settings' })
+      ? jsx('iframe', { ref: frame, title: 'Local Model Tuner', sandbox: 'allow-scripts allow-forms', referrerPolicy: 'no-referrer', style: { width: '100%', height: '100%', border: 0, display: 'block' } })
+      : jsx('div', { style: { padding: 24, color: 'var(--ui-text-secondary)' }, children: 'Opening Local Model Tuner' })
   })
 }
 
 export default {
   id: ID,
-  name: 'Qwen4 Settings',
+  name: 'Local Model Tuner',
   register(ctx) {
     ctx.register({ id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(Page, { ctx }) })
-    ctx.register({ id: 'nav', area: SIDEBAR_NAV_AREA, order: 70, data: { path: PATH, label: 'Qwen4 Settings', codicon: 'settings' } })
+    ctx.register({ id: 'nav', area: SIDEBAR_NAV_AREA, order: 70, data: { path: PATH, label: 'Local Model Tuner', codicon: 'settings' } })
     ctx.register({
       id: 'open',
       area: PALETTE_AREA,
-      data: { id: `${ID}.open`, label: 'Open Qwen4 Settings', keywords: ['qwen', 'llama', 'model', 'settings', 'context', 'temperature'], run: () => host.navigate(PATH) }
+      data: { id: `${ID}.open`, label: 'Open Local Model Tuner', keywords: ['qwen', 'basalt', 'llama', 'model', 'download', 'hugging face', 'settings', 'context', 'temperature'], run: () => host.navigate(PATH) }
     })
   }
 }

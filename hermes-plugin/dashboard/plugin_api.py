@@ -1,6 +1,6 @@
-"""Passes requests from the Hermes page to the Qwen4 Settings app, and starts the app when it isn't running.
+"""Passes requests from the Hermes page to the Local Model Tuner app, and starts the app when it isn't running.
 
-The app stays the only thing that edits models.ini, so the desktop window and Hermes can't disagree.
+The app stays the only thing that edits basalt.json and models.ini, so the desktop window and Hermes can't disagree.
 install-hermes-plugin.ps1 writes app.json, which says where the app and Python are.
 """
 import hashlib, json, os, re, subprocess, threading, time, urllib.error, urllib.request
@@ -12,7 +12,7 @@ router = APIRouter()
 HERE = Path(__file__).resolve().parent
 PORT = 18437
 URL = f"http://127.0.0.1:{PORT}"
-ACTIONS = {"apply", "restore", "power", "test", "preset"}
+ACTIONS = {"apply", "restore", "power", "test", "preset", "engine", "lookup", "download", "transfer"}
 MARK = 'const TOKEN="'
 CSP = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">"
 # The app gets only these, never Hermes' keys or its own Python settings.
@@ -37,7 +37,7 @@ def _running():
     except (OSError, ValueError, AttributeError) as e:
         if isinstance(e, OSError): return None
         name = None
-    if name != "qwen4-tuner": raise Trouble(f"Another program is using port {PORT}, so Qwen4 Settings can't start.")
+    if name != "local-model-tuner": raise Trouble(f"Another program is using port {PORT}, so Local Model Tuner can't start.")
     return build
 
 def _ensure(newest=False):
@@ -47,8 +47,8 @@ def _ensure(newest=False):
         try: where = json.loads((HERE / "app.json").read_text("utf-8-sig"))
         except (OSError, ValueError): raise Trouble("The plugin doesn't know where the app is. Run install-hermes-plugin.ps1 again.")
         app, python = Path(where.get("app", "")), Path(where.get("python", ""))
-        if not app.is_file() or not python.is_file(): raise Trouble("The Qwen4 Settings app or Python has moved. Run install-hermes-plugin.ps1 again.")
-        now = hashlib.sha256(b"".join((app.parent / f).read_bytes() for f in ("app.py", "catalog.py", "index.html"))).hexdigest()[:16]
+        if not app.is_file() or not python.is_file(): raise Trouble("The Local Model Tuner app or Python has moved. Run install-hermes-plugin.ps1 again.")
+        now = hashlib.sha256(b"".join((app.parent / f).read_bytes() for f in ("app.py", "catalog.py", "hub.py", "index.html"))).hexdigest()[:16]
         old = _running()
         if old is not None and (old == now or not newest): return
         subprocess.Popen([str(python), str(app), "--no-window"], cwd=str(app.parent), env={k: v for k, v in os.environ.items() if k.upper() in KEEP}, close_fds=True,
@@ -56,14 +56,14 @@ def _ensure(newest=False):
         for _ in range(40):
             time.sleep(0.25)
             if _running() == now: return
-        if _running() is None: raise Trouble("The Qwen4 Settings app didn't start.")
-        raise Trouble("An older Qwen4 Settings is still running. If it's saving something, let it finish. It closes by itself within about 4 minutes, and this page then opens.")
+        if _running() is None: raise Trouble("The Local Model Tuner app didn't start.")
+        raise Trouble("An older Local Model Tuner is still running. If it's saving something, let it finish. It closes by itself within about 4 minutes, and this page then opens.")
 
 def _page():
     """The app's own page, without its token: that stays here."""
     global _token
     html = _get("/"); m = re.search(re.escape(MARK) + r'([^"]+)"', html)
-    if not m: raise Trouble("The Qwen4 Settings app sent an unexpected page.")
+    if not m: raise Trouble("The Local Model Tuner app sent an unexpected page.")
     _token = m.group(1)
     return html.replace(m.group(0), MARK + '"', 1).replace('<meta charset="utf-8">', '<meta charset="utf-8">' + CSP, 1)
 
@@ -71,7 +71,7 @@ def _answer(fn, newest=False):
     """Always a normal reply, because Hermes keeps only the text of a failed one."""
     try: _ensure(newest); return fn()
     except Trouble as e: return {"lost": str(e)}
-    except (OSError, ValueError): return {"lost": "Couldn't reach the Qwen4 Settings app."}
+    except (OSError, ValueError): return {"lost": "Couldn't reach the Local Model Tuner app."}
 
 
 @router.get("/page")

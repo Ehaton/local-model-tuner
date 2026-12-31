@@ -3,3 +3,5 @@ __pycache__/
 # Your own presets stay on this PC
 presets.json
 presets-basalt.json
+# Downloads that aren't finished yet
+downloads.json

@@ -1,23 +1,27 @@
-"""Checks that never touch the real settings or the Qwen4 server. Run: python test_app.py"""
-import importlib.util, json, os, re, shutil, tempfile, threading, unittest, urllib.error, urllib.request
+"""Checks that never touch the real settings, the running model or the internet.
+Run: python test_app.py. To run the classes side by side, give each its own port: TEST_PORT=18451 python test_app.py Hub"""
+import hashlib, importlib.util, json, os, re, shutil, struct, tempfile, threading, time, unittest, urllib.error, urllib.request
 import sys
 from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
+PORT = int(os.environ.get("TEST_PORT", 18448))
 real = Path(__file__).with_name("models.example.ini")
 tmp = Path(tempfile.mkdtemp()); shutil.copy(real, tmp / "models.ini")
-os.environ["QWEN4_DIR"] = str(tmp); os.environ["TUNER_PORT"] = "18448"; os.environ["QWEN4_PORT"] = "18498"
-import app, catalog
+os.environ["QWEN4_DIR"] = str(tmp); os.environ["TUNER_PORT"] = str(PORT); os.environ["QWEN4_PORT"] = "18498"
+import app, catalog, hub
+app.downloads = hub.Downloads(tmp / "downloads.json")
 app.PRESETS = tmp / "presets.json"
 
 def post(path, body, **h):
-    r = urllib.request.Request(f"http://127.0.0.1:18448/api/{path}", json.dumps(body).encode(), {"X-Token": app.TOKEN, **h})
+    r = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/{path}", json.dumps(body).encode(), {"X-Token": app.TOKEN, **h})
     try: return urllib.request.urlopen(r).status, {}
     except urllib.error.HTTPError as e: return e.code, json.load(e)
 
 class T(unittest.TestCase):
     @classmethod
     def setUpClass(c):
-        c.srv = app.Server(("127.0.0.1", 18448), app.Handler); threading.Thread(target=c.srv.serve_forever, daemon=True).start()
+        c.srv = app.Server(("127.0.0.1", PORT), app.Handler); threading.Thread(target=c.srv.serve_forever, daemon=True).start()
     @classmethod
     def tearDownClass(c): c.srv.shutdown(); c.srv.server_close(); shutil.rmtree(tmp)
     def setUp(self): shutil.copy(real, app.INI); app.job.update(running=False, result=None)
@@ -83,8 +87,9 @@ class T(unittest.TestCase):
         self.assertFalse({k for k in api.KEEP if "KEY" in k or "TOKEN" in k or k.startswith(("HERMES", "PYTHON"))})
     def test_a_newer_copy_replaces_an_older_one(self):
         self.assertFalse(app.replace_older(), "same files, so it stays")
-        with mock.patch.object(app, "BUILD", "newer"), mock.patch.object(app.Handler, "do_GET", lambda h: h.reply(200, {"app": "qwen4-tuner", "build": "older"}) if h.path == "/api/ping" else h.reply(200, f'const TOKEN="{app.TOKEN}"', "text/html")):
+        with mock.patch.object(app, "BUILD", "newer"), mock.patch.object(app.Handler, "do_GET", lambda h: h.reply(200, {"app": app.FORMER, "build": "older"}) if h.path == "/api/ping" else h.reply(200, f'const TOKEN="{app.TOKEN}"', "text/html")):
             with mock.patch.dict(app.job, running=True): self.assertFalse(app.replace_older(), "busy, so it stays"); self.assertFalse(app.quitting.is_set())
+            with mock.patch.object(app.downloads, "active", return_value=True): self.assertFalse(app.replace_older(), "downloading, so it stays")
             self.assertTrue(app.replace_older()); self.assertTrue(app.quitting.is_set()); app.quitting.clear()
         self.assertEqual(post("quit", {}, **{"X-Token": "wrong"})[0], 403); self.assertFalse(app.quitting.is_set())
     def test_access(self):
@@ -119,7 +124,7 @@ class Basalt(unittest.TestCase):
         c.dir = Path(tempfile.mkdtemp()); c.model = c.dir / "m.basalt"; c.model.write_text("x")
         c.keep = {k: getattr(app, k) for k in ("QWEN", "BACKUPS", "PRESETS", "LOG", "OUT_LOG")}
         app.QWEN, app.BACKUPS, app.PRESETS, app.LOG, app.OUT_LOG = c.dir, c.dir / "backups", c.dir / "presets.json", c.dir / "server.log", c.dir / "server.out.log"
-        c.srv = app.Server(("127.0.0.1", 18448), app.Handler); threading.Thread(target=c.srv.serve_forever, daemon=True).start()
+        c.srv = app.Server(("127.0.0.1", PORT), app.Handler); threading.Thread(target=c.srv.serve_forever, daemon=True).start()
     @classmethod
     def tearDownClass(c):
         c.srv.shutdown(); c.srv.server_close(); shutil.rmtree(c.dir)
@@ -187,7 +192,7 @@ class Basalt(unittest.TestCase):
         for h, want in (({"loaded": False}, "asleep"), ({"loading": True}, "loading"), ({"loaded": True}, "busy")):
             with mock.patch.object(app, "get", lambda p, *a: h if p == "/health" else [{"is_processing": True}]), mock.patch.object(app.socket, "create_connection"): self.assertEqual(app.server_state("m"), want)
     def test_page_and_own_presets(self):
-        html = urllib.request.urlopen("http://127.0.0.1:18448/").read().decode(); self.assertIn('"engine": "Basalt"', html); self.assertNotIn("__APP__", html)
+        html = urllib.request.urlopen(f"http://127.0.0.1:{PORT}/").read().decode(); self.assertIn('"engine": "Basalt"', html); self.assertNotIn("__APP__", html)
         self.assertEqual(post("preset", {"name": "Mine", "values": {"temperature": 0.3}})[0], 200); self.assertIn("Mine", app.user_presets()); self.assertFalse((self.dir / "presets.json").exists())
     def test_real_checker(self):
         home = Path.home() / "basalt-ampere/engine/basalt-v0.12.0-ampere.2-windows-x64"
@@ -198,4 +203,89 @@ class Basalt(unittest.TestCase):
         self.assertIn("Basalt won't accept", str(e.exception))
     def test_log_reason_without_colours(self):
         app.OUT_LOG.write_text("\x1b[31m[server] error: out of memory\x1b[0m\n", "utf-8"); self.assertEqual(app.why(), "[server] error: out of memory")
+    def test_switching_engines(self):
+        shutil.copy(real, self.dir / "models.ini"); ready = {"basalt": True, "llama": True}; calls = []
+        def load(_):
+            calls.append(app.KIND)
+            if self.fail and len(calls) == 1: raise app.Problem("The model wouldn't load.")
+        with mock.patch.multiple(app, engines=lambda: ready, server_state=lambda m: "ready", stop_server=lambda: None, start_server=lambda: None, load_check=load), mock.patch("app.time.sleep"):
+            self.fail = True; self.assertEqual(post("engine", {"to": "llama"})[0], 200); r = self.wait()
+            self.assertFalse(r["ok"]); self.assertIn("Basalt is back", r["message"]); self.assertEqual((app.KIND, app.chosen(), calls), ("basalt", "basalt", ["llama", "basalt"]))
+            self.fail = False; post("engine", {"to": "llama"}); self.assertTrue(self.wait()["ok"]); self.assertEqual((app.KIND, app.chosen()), ("llama", "llama"))
+        for to in ("basalt", "llama", "other"): self.assertEqual(post("engine", {"to": to})[0], 400)     # not set up here, already in use, unknown
+    def test_switching_needs_the_name_hermes_asks_for(self):
+        (self.dir / "models.ini").write_text("[other]\nmodel = x\n")
+        with mock.patch.multiple(app, engines=lambda: {"llama": True}, server_state=lambda m: "off"): self.assertIn("Hermes asks for", post("engine", {"to": "llama"})[1]["error"])
+        self.assertEqual(app.chosen(), "basalt")
+    def test_another_kind_of_model_drops_fitted_settings(self):
+        fams = [dict(id="Qwen4-35B-A3B", maxContext=1048576, recommend={"kv": ["int8"]}), dict(id="Tiny-1B", maxContext=65536, recommend={"kv": ["fp8"]})]
+        now = {"model": "C:/m/Qwen4-35B-A3B-x.basalt", "kv": "int8", "prefill": "8192", "max-context": 131072}
+        with mock.patch.object(app, "families", return_value=fams):
+            self.assertEqual(app.switch_to(dict(engine="basalt", name="Tiny-1B-NVFP4.basalt", path="C:/m/t.basalt"), now, None), {"model": "C:/m/t.basalt", "kv": "fp8", "prefill": None, "max-context": 65536})
+            self.assertEqual(app.switch_to(dict(engine="basalt", name="Qwen4-35B-A3B-y.basalt", path="C:/m/y.basalt"), now, None), {"model": "C:/m/y.basalt"})
+    def test_live_readings(self):
+        d = {"live": {"tok_s": 212.5, "phase": "thinking", "kv": {"used_tokens": 5, "capacity_tokens": 9}}, "hardware": {"gpus": [{"mem_used": 3 << 20, "mem_total": 9 << 20, "temp": 50}]}, "requests": [{"id": "r", "secret": "x"}]}
+        with mock.patch.object(app, "get", return_value=d): v = app.live("m", "busy")
+        self.assertEqual((v["speed"], v["used"], v["gpu"]), (212.5, 5, {"used": 3, "total": 9})); self.assertNotIn("secret", v["recent"][0])
+        with mock.patch.object(app, "get", side_effect=OSError): self.assertIsNone(app.live("m", "busy"))
+        with mock.patch.object(app, "get") as g: self.assertIsNone(app.live("m", "asleep")); g.assert_not_called()
+
+class Hub(unittest.TestCase):
+    """Downloads, against a pretend Hugging Face on this PC."""
+    BODY = os.urandom(3_000_000); SHA = hashlib.sha256(BODY).hexdigest()
+    @classmethod
+    def setUpClass(c):
+        c.cuts, c.ranges = [], []
+        class H(BaseHTTPRequestHandler):
+            def log_message(s, *a): pass
+            def do_GET(s):
+                if s.path.startswith("/away"): s.send_response(302); s.send_header("Location", "http://evil.example/x"); s.end_headers(); return
+                at = int((s.headers.get("Range") or "bytes=0-")[6:-1]); c.ranges.append(at); s.send_response(206 if at else 200); s.send_header("Content-Length", str(len(c.BODY) - at)); s.end_headers()
+                s.wfile.write(c.BODY[at:c.cuts.pop(0)] if c.cuts else c.BODY[at:])
+        c.srv = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=c.srv.serve_forever, daemon=True).start()
+        c.patch = mock.patch.object(hub, "HUB", f"http://127.0.0.1:{c.srv.server_port}"); c.patch.start()
+    @classmethod
+    def tearDownClass(c): c.patch.stop(); c.srv.shutdown(); c.srv.server_close()
+    def setUp(self): self.dir = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.dir); self.d = hub.Downloads(self.dir / "d.json"); self.ranges.clear(); self.cuts.clear()
+    def pick(self, sha=None, size=None, name="m.gguf"): return hub.variants([dict(path=name, size=size or len(self.BODY), sha=sha or self.SHA)])
+    def test_addresses(self):
+        for t, want in {"https://huggingface.co/a/b": ("a/b", "main", ""), "hf.co/a/b/tree/dev/sub": ("a/b", "dev", "sub"), "https://huggingface.co/a/b/blob/main/x/y.gguf?download=true": ("a/b", "main", "x/y.gguf"),
+                        " a/b.c-1 ": ("a/b.c-1", "main", ""), "hf download a/b f.basalt --local-dir models": ("a/b", "main", "f.basalt")}.items(): self.assertEqual(hub.parse(t), want, t)
+        for t in ("", "a", "https://evil.com/a/b", "https://huggingface.co.evil.com/a/b", "https://huggingface.co/datasets/a/b", "../..", "a/..", "file:///c:/x"):
+            with self.assertRaises(hub.HubError, msg=t): hub.parse(t)
+    def test_only_models_are_offered_and_parts_belong_together(self):
+        f = lambda p, sha="s": dict(path=p, size=5, sha=sha)
+        got = hub.variants([f("run.py"), f("x.exe"), f("q/M-00002-of-00002.gguf"), f("q/M-00001-of-00002.gguf"), f("half-00001-of-00002.gguf"), f("B-01.basalt"), f("B-02.basalt"), f("B2-02.basalt"), f("nosha.gguf", ""), f("mmproj-F16.gguf"), f("..\\up.gguf")])
+        self.assertEqual({v["name"]: (len(v["files"]), v["engine"], v["reader"]) for v in got}, {"M.gguf": (2, "llama", False), "B.basalt": (2, "basalt", False), "mmproj-F16.gguf": (1, "llama", True)})
+    def test_dropped_connection_carries_on(self):
+        self.cuts[:] = [1_000_000]
+        with mock.patch.object(self.d.stop, "wait", return_value=False): self.d.add("a/b", "r", self.pick(), self.dir); self.d.thread.join(20)
+        self.assertEqual((self.dir / "m.gguf").read_bytes(), self.BODY); self.assertEqual(self.ranges, [0, 1_000_000]); self.assertEqual(self.d.items, {}); self.assertFalse(list(self.dir.glob("*.part")))
+        with self.assertRaisesRegex(hub.HubError, "already have"): self.d.add("a/b", "r", self.pick(), self.dir)
+    def test_resume_after_the_app_closed(self):
+        with mock.patch.object(hub.threading.Thread, "start"): self.d.add("a/b", "r", self.pick(), self.dir)
+        (self.dir / "m.gguf.part").write_bytes(self.BODY[:7]); again = hub.Downloads(self.dir / "d.json"); s = again.state()[0]; self.assertEqual((s["state"], s["done"]), ("paused", 7))
+        again.resume(s["id"]); again.thread.join(20); self.assertEqual(self.ranges, [7]); self.assertEqual((self.dir / "m.gguf").read_bytes(), self.BODY)
+    def test_damaged_file_never_gets_its_name(self):
+        self.d.add("a/b", "r", self.pick(sha="0" * 64), self.dir); self.d.thread.join(20)
+        s = self.d.state()[0]; self.assertEqual((s["state"], s["done"]), ("failed", 0)); self.assertIn("damaged", s["error"]); self.assertEqual([p.name for p in self.dir.iterdir()], ["d.json"])
+        self.d.discard(s["id"]); self.assertEqual(self.d.state(), [])
+    def test_disk_space_and_other_files(self):
+        with self.assertRaisesRegex(hub.HubError, "disk space"): self.d.add("a/b", "r", self.pick(size=1 << 60), self.dir)
+        self.assertEqual(self.d.items, {}); (self.dir / "m.gguf").write_text("mine")
+        with self.assertRaisesRegex(hub.HubError, "different file"): self.d.add("a/b", "r", self.pick(), self.dir)
+        self.assertEqual((self.dir / "m.gguf").read_text(), "mine")
+    def test_never_follows_a_redirect_elsewhere(self):
+        with self.assertRaisesRegex(hub.HubError, "unknown server"): hub.fetch("/away")
+        self.assertTrue(hub.trusted("https://us.aws.cdn.hf.co/x")); self.assertFalse(hub.trusted("http://cdn.hf.co/x") or hub.trusted("https://hf.co.evil.com/x"))
+    def test_library_reads_gguf(self):
+        t = lambda s: struct.pack("<Q", len(s)) + s
+        head = b"GGUF" + struct.pack("<IQQ", 3, 0, 3) + t(b"general.architecture") + struct.pack("<I", 8) + t(b"abc") + t(b"general.tags") + struct.pack("<IIQ", 9, 8, 1) + t(b"x") + t(b"abc.context_length") + struct.pack("<II", 4, 4096)
+        (self.dir / "M-00001-of-00002.gguf").write_bytes(head); (self.dir / "N-00001-of-00002.gguf").write_bytes(head); (self.dir / "M-00002-of-00002.gguf").write_bytes(b"12"); (self.dir / "mmproj-BF16.gguf").write_bytes(b"1"); (self.dir / "x.gguf.part").write_bytes(b"1"); (self.dir / "bad.basalt").write_bytes(b"1")
+        got = hub.library([self.dir, self.dir / "none"]); self.assertEqual([m["name"] for m in got], ["bad.basalt", "M.gguf"])
+        self.assertEqual((got[1]["arch"], got[1]["context"], got[1]["size"], Path(got[1]["reader"]).name), ("abc", 4096, len(head) + 2, "mmproj-BF16.gguf"))
+    def test_only_what_was_looked_up_can_be_downloaded(self):
+        for b in ({}, {"repo": "a/b", "rev": "x", "ids": ["m.gguf"]}):
+            with self.assertRaisesRegex(app.Problem, "Look up"): app.do_download(b)
+        with self.assertRaises(app.Problem): app.do_transfer({"do": "erase"})
 if __name__ == "__main__": unittest.main()

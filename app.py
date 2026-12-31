@@ -1,6 +1,6 @@
-"""Qwen4 Settings: a small local app for changing the settings of a local model safely. Standard library only.
+"""Local Model Tuner: a small local app for tuning, switching and downloading local models safely. Standard library only.
 
-engine.txt in the Qwen4 folder says which engine runs: Basalt (basalt.json) or llama.cpp (models.ini).
+engine.txt in the model folder (%USERPROFILE%\\qwen4) says which engine runs: Basalt (basalt.json) or llama.cpp (models.ini).
 
 Listens on 127.0.0.1 and closes itself a few minutes after its window is closed.
 Every save is backed up first, and undone if the model no longer loads.
@@ -8,10 +8,10 @@ Every save is backed up first, and undone if the model no longer loads.
 import ctypes, hashlib, json, os, re, secrets, socket, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import catalog
+import catalog, hub
 
 HERE = Path(__file__).resolve().parent
-QWEN = Path(os.environ.get("QWEN4_DIR", Path.home() / "qwen4"))
+QWEN = Path(os.environ.get("QWEN4_DIR", Path.home() / "qwen4"))   # the scripts, the scheduled task and Hermes' backup use this folder, so it keeps its name
 BACKUPS, PRESETS = QWEN / "backups", HERE / "presets.json"
 LOG, OUT_LOG = QWEN / "server.log", QWEN / "server.out.log"   # Basalt writes to both
 PORT = int(os.environ.get("TUNER_PORT", 18437))
@@ -21,6 +21,7 @@ TASK = os.environ.get("QWEN4_TASK", "Qwen4 for Hermes")   # empty: run start-qwe
 TOKEN = secrets.token_urlsafe(24)
 NOWIN = 0x08000000
 IDLE_EXIT = 240
+downloads = hub.Downloads(HERE / "downloads.json")
 
 # Friendlier names, advice and safe ranges for the settings that matter most here. Every other setting comes from catalog.py.
 TUNED = [
@@ -118,11 +119,11 @@ def basalt_home():
 def use(kind):
     """Point everything at one engine: its file, its settings and its presets."""
     global KIND, NAME, INI, ENGINE, EXE, FIELDS, LIVE_LIST, BY_KEY, ALIAS, NEGATIVE, BUILTIN
-    KIND = kind; basalt = kind == "basalt"
+    basalt = kind == "basalt"; engine = basalt_home() if basalt else QWEN / "engine" / "llama-server.exe"
+    # One list drives the page, the checks and what may be written to the settings file. It takes a moment to read, so read it before changing anything.
+    fields, live = build_fields(engine, kind)
+    KIND, ENGINE, FIELDS, LIVE_LIST = kind, engine, fields, live
     NAME, INI, EXE = ("Basalt", QWEN / "basalt.json", "basalt.exe") if basalt else ("llama.cpp", QWEN / "models.ini", "llama-server.exe")
-    ENGINE = basalt_home() if basalt else QWEN / "engine" / EXE
-    # One list drives the page, the checks and what may be written to the settings file.
-    FIELDS, LIVE_LIST = build_fields(ENGINE, kind)
     BY_KEY = {f["key"]: f for f in FIELDS}
     ALIAS = {a: f["key"] for f in FIELDS for a in (f["key"], *f["aliases"])}
     NEGATIVE = {n for f in FIELDS for n in f["neg"]}
@@ -130,7 +131,7 @@ def use(kind):
 
 use(chosen())
 lock = threading.Lock()
-job = {"running": False, "title": "", "step": "", "steps": [], "started": 0, "usual": 0, "result": None}
+job = {"running": False, "title": "", "step": "", "steps": [], "started": 0, "ended": 0, "usual": 0, "result": None}
 last_seen = time.time()
 
 
@@ -313,7 +314,7 @@ def list_backups():
     return out
 
 
-# ---------- this PC and the Qwen4 server ----------
+# ---------- this PC and the engine ----------
 def run(*args, timeout=30):
     return subprocess.run(args, capture_output=True, text=True, timeout=timeout, creationflags=NOWIN)
 
@@ -357,6 +358,24 @@ def server_state(mid):
         return "busy" if any(s.get("is_processing") for s in slots) else "ready"
     except Exception: return "ready"
 
+def live(mid, st):
+    """What the engine is doing right now: speed, context in use, recent answers. Only reads, so it never wakes the model."""
+    global _count
+    try:
+        if st in ("off", "asleep", "failed"): return None
+        if KIND == "basalt":
+            d = get("/metrics"); now, kv = d.get("live") or {}, (d.get("live") or {}).get("kv") or {}
+            card = ((d.get("hardware") or {}).get("gpus") or [{}])[0]
+            return dict(speed=now.get("tok_s") or 0, phase=now.get("phase") or now.get("state") or "", used=kv.get("used_tokens") or 0, room=kv.get("capacity_tokens") or 0, queued=now.get("queued") or 0,
+                        best=((d.get("best") or {}).get("decode") or {}).get("tok_s"), gpu=dict(used=card["mem_used"] >> 20, total=card["mem_total"] >> 20) if card.get("mem_total") else None,
+                        temp=card.get("temp"), recent=[{k: r.get(k) for k in ("id", "time", "finish", "prompt_tokens", "reused", "output_tokens", "decode_tok_s", "ttft_s")} for r in (d.get("requests") or [])[:8]])
+        slots = get(f"/slots?model={mid}&autoload=false") if st == "busy" else []; s = next((x for x in slots if x.get("is_processing")), None)
+        if not s: _count = None; return None
+        n = s.get("next_token"); n = (n[0] if isinstance(n, list) else n or {}).get("n_decoded", 0); t = time.monotonic(); old, _count = _count, (s.get("id_task"), n, t)
+        return dict(speed=round((n - old[1]) / (t - old[2]), 1) if old and old[0] == _count[0] and t - old[2] > .2 and n >= old[1] else 0, phase="", used=0, room=s.get("n_ctx") or 0, queued=0, best=None, gpu=None, temp=None, recent=[])
+    except Exception: return None
+_count = None
+
 def stop_server(): ps(f"& '{QWEN / 'stop-qwen4.ps1'}'")
 
 def alive():
@@ -366,12 +385,12 @@ def alive():
 def start_server():
     script = QWEN / "start-qwen4.ps1"
     r = ps(f"Start-ScheduledTask -TaskName '{TASK}' -ErrorAction Stop" if TASK else f"& '{script}' -Port {API_PORT}", timeout=90)
-    if r.returncode and TASK: raise Problem("Windows couldn't start the Qwen4 task.")
+    if r.returncode and TASK: raise Problem("Windows couldn't start the task that runs the model.")
     for i in range(60):
         try: get("/health", 2); return
         except Exception: time.sleep(1)
         if i > 5 and i % 3 == 0 and not alive(): break
-    raise Problem("Qwen4 stopped while starting.", detail=why())
+    raise Problem(f"{NAME} stopped while starting.", detail=why())
 
 def why():
     """The server log's own words for the last failure."""
@@ -390,8 +409,83 @@ def load_check(mid):
     if not r.get("choices"): raise Problem("The model gave no answer.")
 
 
+# ---------- models ----------
+def basalt_models():
+    """Where Basalt's models are: beside the one in basalt.json, or else in the models folder next to Basalt."""
+    try: return Path(entry(json.loads((QWEN / "basalt.json").read_text("utf-8-sig")))["model"]).parent
+    except (OSError, ValueError, KeyError, TypeError): pass
+    home = basalt_home(); return home.parents[1] / "models" if home else QWEN / "models"
+
+def folder_for(engine, repo): return basalt_models() if engine == "basalt" else QWEN / "models" / repo.split("/")[-1]
+
+_families = {}
+def families():
+    """The model families this Basalt can run, from its own list."""
+    home = basalt_home()
+    if home and home not in _families:
+        try: _families[home] = json.loads((home / "docs/models/models.json").read_text("utf-8"))["models"]
+        except (OSError, ValueError, KeyError): _families[home] = []
+    return _families.get(home, [])
+
+def family(name):
+    plain = lambda t: re.sub(r"[^a-z0-9]", "", t.lower()); n = plain(name)
+    return max((f for f in families() if plain(f["id"]) in n or any(plain(p) == n for p in f.get("packs", []))), key=lambda f: len(f["id"]), default=None)
+
+# Settings that suit one model and can stop another from loading. A different kind of model starts without them.
+FITTED_LLAMA = ("n-cpu-moe", "n-gpu-layers", "fit", "override-tensor", "lazy-mode", "spec-type", "spec-draft-n-max")
+FITTED_BASALT = ("kv", "ple-io", "vision", "prefill")
+
+def switch_to(m, now, arch):
+    """The settings to change to run this model instead of the current one."""
+    if m["engine"] == "basalt":
+        new, old = family(m["name"]), family(Path(now.get("model", "")).name); out = {"model": Path(m["path"]).as_posix()}; size, limit = "max-context", (new or {}).get("maxContext")
+        if not new or not old or new["id"] != old["id"]: out.update(dict.fromkeys(FITTED_BASALT)); out["kv"] = next(iter(((new or {}).get("recommend") or {}).get("kv") or []), None)
+    else:
+        out = {"model": m["path"], "mmproj": m["reader"] or None}; size, limit = "ctx-size", m.get("context")
+        if not arch or m.get("arch") != arch: out.update(dict.fromkeys(FITTED_LLAMA))
+    if limit and isinstance(now.get(size), int) and now[size] > limit: out[size] = limit
+    return {k: v for k, v in out.items() if k in BY_KEY and now.get(k) != v}
+
+def models(now):
+    found = hub.library([basalt_models(), QWEN / "models"]); same = lambda a, b: bool(a and b) and os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+    current = next((m for m in found if same(m["path"], now.get("model"))), None); kind = "basalt" if KIND == "basalt" else "llama"
+    return [dict(m, current=m is current, known=m["engine"] == "llama" or bool(family(m["name"])) or not families(),
+                 use=switch_to(m, now, (current or {}).get("arch")) if m["engine"] == kind and m is not current else {}) for m in found]
+
+def engines():
+    """Which engines are set up here, so the page only offers a switch that can work."""
+    return {"basalt": bool(basalt_home()) and (QWEN / "basalt.json").is_file(), "llama": (QWEN / "engine/llama-server.exe").is_file() and (QWEN / "models.ini").is_file()}
+
+_looked = {}
+def hubbed(fn, *a):
+    try: return fn(*a)
+    except hub.HubError as e: raise Problem(str(e))
+
+def do_lookup(b):
+    d = hubbed(hub.look, str(b.get("url", ""))[:500]); _looked.clear(); _looked[d["repo"], d["rev"]] = d; out = []
+    for v in d["variants"]:
+        to = folder_for(v["engine"], d["repo"]); there = [to / f["path"].rsplit("/", 1)[-1] for f in v["files"]]
+        disk = next(p for p in (to, *to.parents) if p.exists())
+        out.append(dict({k: v[k] for k in ("id", "name", "folder", "engine", "reader", "size")}, parts=len(v["files"]), have=all(p.is_file() and p.stat().st_size == f["size"] for p, f in zip(there, v["files"])),
+                        fits=v["size"] < hub.shutil.disk_usage(disk).free - hub.SPARE, known=v["engine"] == "llama" or bool(family(v["name"]) or family(d["repo"]) or family(d["base"])) or not families(), to=str(to)))
+    return dict(d, variants=out)
+
+def do_download(b):
+    d = _looked.get((b.get("repo"), b.get("rev"))); ids = b.get("ids")
+    if not d or not isinstance(ids, list): raise Problem("Look up the address again first.")
+    picked = [v for v in d["variants"] if v["id"] in ids]
+    if not picked or len({v["engine"] for v in picked}) != 1: raise Problem("Pick a model first.")
+    hubbed(downloads.add, d["repo"], d["rev"], picked, folder_for(picked[0]["engine"], d["repo"]))
+
+def do_transfer(b):
+    """Pause, resume or discard a download."""
+    act = {"pause": lambda k: downloads.pause(), "resume": downloads.resume, "discard": downloads.discard}.get(b.get("do"))
+    if not act: raise Problem("Unexpected data.")
+    hubbed(act, str(b.get("id", "")))
+
+
 # ---------- jobs ----------
-SAVE, RESTART, CHECK, UNDO = "Back up and save", "Restart Qwen4", "Load the model and check it answers", "Put the old settings back"
+SAVE, RESTART, CHECK, UNDO = "Back up and save", "Restart the engine", "Load the model and check it answers", "Put the old settings back"
 
 def step(s):
     if s not in job["steps"]: job["steps"] = job["steps"] + [s]
@@ -405,13 +499,13 @@ def start_job(title, fn, steps=(), usual=0):
         try: res = dict(ok=True, **fn())
         except Problem as e: res = dict(ok=False, message=str(e), **e.more)
         except Exception as e: res = dict(ok=False, message=f"Something went wrong: {type(e).__name__}: {e}")
-        job.update(running=False, step="", result=res)
+        job.update(running=False, step="", result=res, ended=time.time())
     threading.Thread(target=go).start()
 
 def install(new, old, mid, was_on):
-    """Write new settings. If Qwen4 was on, restart it, check the model loads, and go back if not."""
+    """Write new settings. If it was on, restart it, check the model loads, and go back if not."""
     step(SAVE); backup(old); write_ini(new)
-    if not was_on: return dict(message="Saved. Qwen4 is off, so this applies when you turn it on.")
+    if not was_on: return dict(message="Saved. The model is off, so this applies when you turn it on.")
     try:
         step(RESTART); stop_server(); time.sleep(2); start_server()
         step(CHECK); load_check(mid)
@@ -420,19 +514,19 @@ def install(new, old, mid, was_on):
         step(UNDO); write_ini(old); stop_server(); time.sleep(2)
         try: start_server(); load_check(mid)
         except Exception as e2:
-            raise Problem(f"{e} The old settings are back in the file, but Qwen4 still isn't answering: {e2}", detail=detail, next="Try Turn off, then Turn on. If that fails, restart the PC.")
+            raise Problem(f"{e} The old settings are back in the file, but the model still isn't answering: {e2}", detail=detail, next="Try Turn off, then Turn on. If that fails, restart the PC.")
         raise Problem(f"{e} None of your changes were kept. Your old settings are back and working.", detail=detail, next="Change fewer settings at a time to find the one that fails.")
     g = gpu(); free = g and g["total"] - g["used"]
     if free is not None and free < 800:
         return dict(message=f"Saved and working, but only {free} MB of graphics memory is free. Other apps could slow it down.", warn=True)
-    return dict(message="Saved. Qwen4 restarted and is answering.")
+    return dict(message="Saved. The model restarted and is answering.")
 
 def guard(force, expected=None):
     raw, text = read_ini()
     if expected and hashlib.sha256(raw).hexdigest() != expected:
         raise Problem(f"{INI.name} was changed by something else. The page now shows the latest values.", 409)
     mid = model_id(text); st = server_state(mid)
-    if st in ("busy", "loading") and not force: raise Problem("Qwen4 is in use. Restarting now would cut that off.", 409, busy=True)
+    if st in ("busy", "loading") and not force: raise Problem("The model is in use. Restarting now would cut that off.", 409, busy=True)
     return raw, text, mid, st
 
 def save_steps(st): return dict(steps=[SAVE] if st == "off" else [SAVE, RESTART, CHECK], usual=0 if st == "off" else 45 if KIND == "basalt" else 30)
@@ -466,16 +560,44 @@ def do_restore(b):
 
 def do_power(b):
     if b.get("on"):
-        def on(): start_server(); return dict(message="Qwen4 is on. The model loads with the first message.")
-        start_job("Turning on", on, ["Start Qwen4"], 5)
+        def on(): start_server(); return dict(message="It's on. The model loads with the first message.")
+        start_job("Turning on", on, ["Start the engine"], 5)
     else:
         guard(b.get("force"))
-        def off(): stop_server(); return dict(message="Qwen4 is off. Hermes can't use it until you turn it on.")
-        start_job("Turning off", off, ["Stop Qwen4"], 3)
+        def off(): stop_server(); return dict(message="The model is off. Hermes can't use it until you turn it on.")
+        start_job("Turning off", off, ["Stop the engine"], 3)
+
+def do_engine(b):
+    """Switch between Basalt and llama.cpp. If the other one won't load its model, switch back."""
+    to = b.get("to"); before = KIND
+    if to not in ("basalt", "llama"): raise Problem("Pick Basalt or llama.cpp.")
+    if to == before: raise Problem(f"{NAME} is already in use.")
+    label = {"basalt": "Basalt", "llama": "llama.cpp"}; file = QWEN / "engine.txt"
+    if not engines()[to]: raise Problem(f"{label[to]} isn't set up on this PC.")
+    _, _, mid, st = guard(b.get("force")); was = file.read_bytes() if file.exists() else None
+    text = (QWEN / ("basalt.json" if to == "basalt" else "models.ini")).read_text("utf-8-sig")
+    try: other = str(entry(json.loads(text)).get("alias", "")) if to == "basalt" else next((m for m in re.findall(r"(?m)^[ \t]*\[[ \t]*([^\]\r\n]+?)[ \t]*\]", text) if m != "*"), "")
+    except ValueError: raise Problem("basalt.json can't be read, so nothing was switched.")
+    if other != mid: raise Problem(f"{label[to]} calls its model {other or 'nothing'}, but Hermes asks for {mid}. Give both the same name first.")
+    pick, restart, back = f"Switch to {label[to]}", RESTART, f"Switch back to {label[before]}"
+    def go():
+        step(pick)
+        if st != "off": stop_server(); time.sleep(2)
+        file.write_text(to + "\n", "ascii"); use(to)
+        if st == "off": return dict(message=f"Switched to {NAME}. The model is off, so this applies when you turn it on.")
+        try: step(restart); start_server(); step(CHECK); load_check(mid)
+        except Exception as e:
+            detail = getattr(e, "more", {}).get("detail", ""); step(back); stop_server(); time.sleep(2)
+            file.write_bytes(was) if was is not None else file.unlink(missing_ok=True); use(before)
+            try: start_server(); load_check(mid)
+            except Exception as e2: raise Problem(f"{e} {NAME} is selected again, but it isn't answering either: {e2}", detail=detail, next="Try Turn off, then Turn on. If that fails, restart the PC.")
+            raise Problem(f"{label[to]} didn't work: {e} {NAME} is back and working.", detail=detail)
+        return dict(message=f"Switched to {NAME}. It's answering.")
+    start_job("Switching engines", go, [pick] if st == "off" else [pick, restart, CHECK], 0 if st == "off" else 50)
 
 def do_test(_):
     _, _, mid, st = guard(False)
-    if st == "off": raise Problem("Turn Qwen4 on first.")
+    if st == "off": raise Problem("Turn the model on first.")
     names = ["Load the model", "Warm up", "Write, first run", "Write, second run", "Read a long text"]
     def go():
         step(names[0]); load_check(mid); rates = []
@@ -507,12 +629,12 @@ def do_preset(b):
         else: p[name] = dict(about=f"Saved {time.strftime('%d %b %Y')}", values={k: v for k, v in clean(b.get("values")).items() if BY_KEY[k]["group"] != "Model files" and k != "mmproj"})
         tmp = presets_file().with_suffix(".tmp"); tmp.write_text(json.dumps(p, indent=2), "utf-8"); os.replace(tmp, presets_file())
 
-ACTIONS = {"apply": do_apply, "restore": do_restore, "power": do_power, "test": do_test, "preset": do_preset}
+ACTIONS = {"apply": do_apply, "restore": do_restore, "power": do_power, "test": do_test, "preset": do_preset, "engine": do_engine, "lookup": do_lookup, "download": do_download, "transfer": do_transfer}
 
 def state():
-    follow(); raw, text = read_ini(); mid = model_id(text)
-    return dict(model=mid, engine=NAME, server=server_state(mid), gpu=gpu(), ram=ram(), values=values_of(text), hash=hashlib.sha256(raw).hexdigest(),
-                job=dict(job, seconds=round(time.time() - job["started"]) if job["running"] else 0),
+    follow(); raw, text = read_ini(); mid = model_id(text); now = values_of(text); st = server_state(mid); doing = live(mid, st)
+    return dict(model=mid, engine=NAME, server=st, live=doing, gpu=(doing or {}).get("gpu") or gpu(), ram=ram(), values=now, models=models(now), downloads=downloads.state(), engines=engines(), hash=hashlib.sha256(raw).hexdigest(),
+                job=dict(job, seconds=round(time.time() - job["started"]) if job["running"] else 0, age=round(time.time() - job["ended"])),
                 backups=list_backups(), presets=[dict(name=n, builtin=True, **p) for n, p in BUILTIN.items()] + [dict(name=n, **p) for n, p in user_presets().items()])
 
 def settings_doc(kind):
@@ -537,8 +659,9 @@ def settings_doc(kind):
 # ---------- web ----------
 def build():
     """Changes whenever the app's files do, so a newer copy can tell that an older one is running."""
-    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("app.py", "catalog.py", "index.html"))).hexdigest()[:16]
+    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("app.py", "catalog.py", "hub.py", "index.html"))).hexdigest()[:16]
 BUILD = build()
+APP, FORMER = "local-model-tuner", "qwen4-tuner"   # its name until 2026-12-30
 quitting = threading.Event()
 PAGE = (HERE / "index.html").read_text("utf-8")   # read once, so an update never mixes a new page with an old running app
 
@@ -559,10 +682,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed(): return
         if self.path == "/":
-            follow(); about = dict(engine=NAME, file=INI.name, llama=KIND == "llama", extra=["prefill", "Prompt chunk"] if KIND == "basalt" else ["n-cpu-moe", "RAM layers"],
+            follow(); about = dict(engine=NAME, file=INI.name, llama=KIND == "llama", kind=KIND, extra=["prefill", "Prompt chunk"] if KIND == "basalt" else ["n-cpu-moe", "RAM layers"],
                                    main=[f["key"] for f in (TUNED_BASALT if KIND == "basalt" else TUNED) if f.get("main")])
             return self.reply(200, PAGE.replace("__TOKEN__", TOKEN).replace("__APP__", json.dumps(about)).replace("__FIELDS__", json.dumps(FIELDS).replace("<", "\\u003c")), "text/html")
-        if self.path == "/api/ping": return self.reply(200, {"app": "qwen4-tuner", "build": BUILD})
+        if self.path == "/api/ping": return self.reply(200, {"app": APP, "build": BUILD})
         if self.path == "/api/state":
             try: return self.reply(200, state())
             except Exception as e: return self.reply(500, {"error": f"Couldn't read the settings: {e}"})
@@ -572,7 +695,7 @@ class Handler(BaseHTTPRequestHandler):
         if not secrets.compare_digest(self.headers.get("X-Token", "").encode(), TOKEN.encode()): return self.reply(403, {"error": "This window is out of date. Close it and open the app again."})
         if self.path == "/api/quit":
             with lock:
-                if job["running"]: return self.reply(409, {"error": "Busy."})
+                if job["running"] or downloads.active(): return self.reply(409, {"error": "Busy."})
                 quitting.set()
             return self.reply(200, {"ok": True})
         fn = ACTIONS.get(self.path.removeprefix("/api/"))
@@ -582,7 +705,7 @@ class Handler(BaseHTTPRequestHandler):
             if n > 65536: raise Problem("That's too much data.", 413)
             b = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(b, dict): raise Problem("Unexpected data.")
-            fn(b); self.reply(200, {"ok": True})
+            self.reply(200, {**(fn(b) or {}), "ok": True})
         except Problem as e: self.reply(e.code, {"error": str(e), "busy": e.busy, **e.more})
         except ValueError: self.reply(400, {"error": "Unexpected data."})
         except Exception as e: self.reply(500, {"error": f"Something went wrong: {type(e).__name__}"})
@@ -595,7 +718,7 @@ def open_window():
     url = f"http://127.0.0.1:{PORT}/"
     for base in (os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", "")):
         edge = Path(base) / "Microsoft/Edge/Application/msedge.exe"
-        if edge.exists(): subprocess.Popen([str(edge), f"--app={url}", "--window-size=1080,900"]); return
+        if edge.exists(): subprocess.Popen([str(edge), f"--app={url}", "--window-size=1240,940"]); return
     os.startfile(url)
 
 def replace_older():
@@ -603,7 +726,7 @@ def replace_older():
     ask = urllib.request.build_opener(urllib.request.ProxyHandler({})).open; url = f"http://127.0.0.1:{PORT}/"
     try:
         old = json.loads(ask(url + "api/ping", timeout=3).read())
-        if old.get("app") != "qwen4-tuner" or old.get("build", BUILD) == BUILD: return False
+        if old.get("app") not in (APP, FORMER) or old.get("build", BUILD) == BUILD: return False
         token = re.search(r'const TOKEN="([^"]+)"', ask(url, timeout=5).read().decode("utf-8")).group(1)
         ask(urllib.request.Request(url + "api/quit", b"{}", {"X-Token": token}), timeout=5).read(); return True
     except (OSError, ValueError, AttributeError): return False
@@ -625,7 +748,7 @@ def main():
         return
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     if show: open_window()
-    while job["running"] or (time.time() - last_seen < IDLE_EXIT and not quitting.wait(2)): time.sleep(0.2)
+    while job["running"] or downloads.active() or (time.time() - last_seen < IDLE_EXIT and not quitting.wait(2)): time.sleep(0.2)
     srv.shutdown(); srv.server_close()
 
 if __name__ == "__main__": main()

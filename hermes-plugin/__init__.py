@@ -1,4 +1,4 @@
-"""Qwen4 Settings for Hermes. The page is in desktop/plugin.js and its backend in dashboard/plugin_api.py."""
+"""Local Model Tuner for Hermes. The page is in desktop/plugin.js and its backend in dashboard/plugin_api.py."""
 
 
 def register(ctx) -> None:

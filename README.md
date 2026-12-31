@@ -1,57 +1,80 @@
-# Local Model Controller
+# Local Model Tuner
 
-A local Windows app for changing the settings of the server that runs Qwen4: [Basalt](https://github.com/dunkman/Basalt-Ampere) or llama.cpp. On the desktop it's called **Qwen4 Settings**.
+A local Windows app for the models on your own graphics card: tune them, switch between them, and download new ones. It works with [Basalt](https://github.com/dunkman/Basalt-Ampere) and llama.cpp. Until 30 December 2026 it was called Qwen4 Settings (`qwen4-tuner`).
 
-![The app: graphics memory, presets and the essential settings](docs/overview.jpg)
+![The app: live speed and graphics memory on a tuner dial, presets and the latest answers](docs/overview.jpg)
 
-- Follows `engine.txt` in the Qwen4 folder: `basalt` or `llama`. Switch engines and the page switches along.
-- Shows **every option your engine has**: 232 for Basalt, 268 for llama.cpp. It reads them from the engine itself, so an update brings its new settings along.
-- Edits only what you change, in `basalt.json` or `models.ini`. Order stays, and so do comments in `models.ini`.
-- Backs up every save first. If the model won't load with the new settings, the old ones come back.
-- Runs on `127.0.0.1:18437`, only while its window is open. It closes itself about 4 minutes after.
+- **Live dial.** Tokens a second and graphics memory while the model works. A dashed line shows where memory would go before you save.
+- **Paste a Hugging Face address** and download a model into the right folder. Downloads can be paused, survive a dropped connection or a restart, and are checked before they're used.
+- **Switch engine or model** with a click. If the new one won't load, the old one comes back.
+- **Every option your engine has:** 232 for Basalt, 268 for llama.cpp. It reads them from the engine itself, so an update brings its new settings along.
+- **Edits only what you change**, in `basalt.json` or `models.ini`, and backs up every save first.
+- Runs on `127.0.0.1:18437`, only while its window is open or a download is running. It closes itself about 4 minutes after.
 - No installs. Needs only Python 3.11 or newer.
 
 ## Using it
 
+| Tab | What's there |
+|---|---|
+| **Now** | Presets, the latest answers (Basalt only) and a speed test |
+| **Models** | Download from Hugging Face, running downloads, and every model on this PC |
+| **Settings** | The essentials first, then all settings in groups. Search by name, key or description, or show only what's in your file, changed, or has a warning |
+| **Backups** | Earlier settings, and what would change if you restore them |
+
 | Screenshot | What it shows |
 |---|---|
-| ![All settings](docs/all-settings.jpg) | **All settings.** Grouped and folded away. Search by name, key or description, or show only what's in your file, changed, or has a warning |
-| ![Review changes](docs/review.jpg) | **Review.** Before and after, the expected graphics memory, and what gets interrupted. Risky settings need a tick first |
-| ![Saving](docs/saving.jpg) | **Saving.** The step it's on and how long it has taken |
-| ![Failed save](docs/failed-save.jpg) | **A save that fails.** What went wrong in the server's own words, what was kept, and what to try. Your edits stay on the page |
-| ![Light mode](docs/light.jpg) | **Light mode.** Follows Windows |
+| ![Download](docs/download.jpg) | **Download.** Pick a file. The app says what fits on the disk, what you already have and what Basalt may not support |
+| ![Settings](docs/settings.jpg) | **Settings.** Changes wait at the bottom until you review them |
+| ![Review](docs/review.jpg) | **Review.** Before and after, and what gets interrupted. Risky settings need a tick first |
+| ![Light mode](docs/light.jpg) | **Light mode**, with a download running. Follows Windows |
 
-The screenshots show llama.cpp. With Basalt the page looks the same, with Basalt's own settings.
-
-The speed and memory figures on the built-in presets were measured on one PC: a 24 GB RTX 3090 with 32 GB of RAM. Run a speed test for your own.
+The screenshots use sample data. The speed and memory figures on the built-in presets were measured on one PC: a 24 GB RTX 3090 with 32 GB of RAM. Run a speed test for your own.
 
 ## Set up
-Run `powershell -ExecutionPolicy Bypass -File create-shortcut.ps1` once, then open `Qwen4 Settings` from the desktop.
+Run `powershell -ExecutionPolicy Bypass -File create-shortcut.ps1` once, then open `Local Model Tuner` from the desktop.
 
-It expects a `qwen4` folder with:
+It expects a folder `%USERPROFILE%\qwen4` with the items below. That folder keeps its name, because the scheduled task, Hermes' backup and other scripts use it.
 
 | Item | Purpose |
 |---|---|
-| `engine.txt` | One word: `basalt` or `llama`. Without it, llama.cpp is used |
+| `engine.txt` | One word: `basalt` or `llama`. Without it, llama.cpp is used. The engine switch writes it |
 | `basalt.json` | Basalt's settings. See `basalt.example.json` |
 | `models.ini` | llama.cpp's settings. See `models.example.ini` |
 | `engine\llama-server.exe` | llama.cpp. Its `--help` supplies the list of settings |
+| `models` | llama.cpp's models. Each download gets its own folder |
 | `start-qwen4.ps1`, `stop-qwen4.ps1` | Start and stop the chosen engine on port 18435. The start script also says where Basalt is, in single quotes |
 | `server.log`, `server.out.log` | Read after a failed save, to say why |
 | Scheduled task `Qwen4 for Hermes` | Runs the start script |
 
-After updating the app, just open it again: a new copy replaces an older one that's still running. An app window that was already open then asks to be reopened.
+Basalt's models go in the folder of the model named in `basalt.json`.
+
+After updating the app, just open it again: a new copy replaces an older one, unless that one is saving or downloading. A window that was already open then asks to be reopened.
+
+## Downloading a model
+1. Open **Models** and paste an address. All of these work: `https://huggingface.co/owner/model`, a link to one file or folder, `owner/model`, or a copied `hf download` command.
+2. Pick a file and press Download. For a .gguf model, the picture reader (`mmproj`) can come along.
+3. When it's done, press **Use this model**, check the changes and save.
+
+- Only `.basalt` and `.gguf` files are offered. They hold data, not programs.
+- Models in parts count as one, and are offered only if every part is there.
+- Each file is `NAME.part` until its size and SHA-256 match what Hugging Face lists. A damaged file is deleted.
+- 10 GB of disk space always stays free, and Windows doesn't go to sleep during a download.
+- One download at a time. Unfinished ones are kept in `downloads.json` and can be resumed later.
+- **Models that need a Hugging Face sign-in can't be downloaded.** The app has no account and never asks for a token.
+
+**Using a different kind of model.** The name Hermes asks for stays the same, so Hermes needs no change. Settings made for the old model go back to automatic: `kv`, `ple-io`, `vision` and `prefill` for Basalt; layer placement and guessing ahead for llama.cpp. If the model holds less than your context length, that's lowered too, and Hermes needs the same number.
 
 ## In Hermes
 The same page can sit inside the Hermes desktop app, with its own sidebar button.
 
 1. Run `powershell -ExecutionPolicy Bypass -File install-hermes-plugin.ps1`.
-2. In Hermes, open Capabilities, then Plugins, and turn on Qwen4 Settings.
+2. Add `local-model-tuner` under `plugins`, `enabled` in Hermes' `config.yaml`, and restart the gateway.
+3. In Hermes, press the search button and run Reload desktop plugins. Then search for Local Model Tuner and turn on Desktop. Turn off Qwen4 Settings the same way if you had it.
 
 - It uses Hermes' colours, and falls back to its own where a theme would be hard to read.
 - Opening the page starts the app if needed. The desktop shortcut still works, and both show the same thing.
 - It works from Odin, the main agent. Other agents show a message instead.
-- **Agents get no tools from it.** Only you can change settings.
+- **Agents get no tools from it.** Only you can change settings or download models.
 - The page runs in a sealed frame without network access. `plugin_api.py` passes on only the app's own requests and keeps its access token.
 
 After changing `hermes-plugin`, run the script again. A changed `plugin_api.py` needs Hermes to be restarted.
@@ -61,21 +84,47 @@ After changing `hermes-plugin`, run the script again. A changed `plugin_api.py` 
 ```mermaid
 flowchart LR
   page["Page<br>index.html"] -- "changes" --> app["app.py<br>127.0.0.1:18437"]
-  pick["engine.txt"] --> app
+  pick["engine.txt"] <--> app
   help["Basalt's schema, or<br>llama-server --help"] --> cat["catalog.py"] --> app
+  hf["huggingface.co"] --> hub["hub.py"] --> app
+  hub -- "checked files" --> files["model folders"]
   app -- "backup, then edit" --> ini["basalt.json or models.ini"]
   app -- "restart and check" --> server["Basalt or llama-server<br>127.0.0.1:18435"]
+  server -- "live readings" --> app
   ini --> server
 ```
 
+| File | Job |
+|---|---|
+| `app.py` | The local server: reading and saving settings, restarts, presets, engine switch, speed test |
+| `hub.py` | Hugging Face lookups, downloads, and the list of models on this PC |
+| `catalog.py` | Turns each engine's own description into the list of settings, with groups and warnings |
+| `index.html` | The whole page |
+| `hermes-plugin` | The page inside Hermes |
+| `test_app.py` | Tests. They never touch the real settings, the running model or the internet |
+
 **Saving**
 1. Check every value: type, range, allowed choices, and that files exist.
-2. Refuse if the settings file changed since the page loaded. Ask first if Qwen4 is answering something. With Basalt, also have `basalt config check` read the new file.
+2. Refuse if the settings file changed since the page loaded. Ask first if the model is answering something. With Basalt, also have `basalt config check` read the new file.
 3. Copy the settings file to `backups`, then replace it in one step.
-4. Restart the server and send a one-line message to prove the model loads.
+4. Restart the engine and send a one-line message to prove the model loads.
 5. If that fails, put the old file back, restart, and check again.
 
-If Qwen4 is off, it stops after step 3.
+If the model is off, it stops after step 3.
+
+**Switching engines** works the same way with `engine.txt`: stop, switch, start, check, and switch back if it fails. It's refused if the other engine calls its model something else, because Hermes asks for it by name.
+
+**Requests**
+
+| Request | What it does |
+|---|---|
+| `GET /api/ping` | The app's name and build |
+| `GET /api/state` | Everything the page shows. Never wakes the model |
+| `POST /api/apply`, `restore`, `preset` | Save settings, restore a backup, add or remove a preset |
+| `POST /api/power`, `engine`, `test` | Turn on or off, switch engine, speed test |
+| `POST /api/lookup`, `download`, `transfer` | Look up an address, start a download, pause, resume or discard one |
+
+Every `POST` needs the token of the open page.
 
 **How settings map to `basalt.json`**
 - A setting goes into the first real model under `models`. The `server` and `engine` sections are left alone.
@@ -97,24 +146,19 @@ If Qwen4 is off, it stops after step 3.
 
 **Safety**
 - Listens on this PC only. A check on the address and a new random token each launch keep websites from using it.
-- The page loads nothing from the internet, and its security policy blocks it from trying.
+- The page itself loads nothing from the internet, and its security policy blocks it from trying. Only `hub.py` goes online, only to Hugging Face, and only when you look something up or download it.
 - A backup for a different model, or whose model file is gone, can't be restored.
 
 ## Design
+A hi-fi tuner: a plain faceplate with one backlit glass dial. The dial dims when the model is asleep.
 
 | Part | Choice |
 |---|---|
-| Colours | Named variables at the top of `index.html`, in a light and a dark set. Text contrast is at least 5 to 1 in both |
-| Type | Segoe UI Variable for text and headings, Cascadia Mono for keys. Figures line up in columns |
-| Order | What's running, then presets, essentials, everything else |
-| Motion | 0.1 to 0.45 seconds, only for things that change. Off when Windows' animation effects are off |
-| Keyboard | Everything can be reached with Tab, with a visible focus ring. Escape closes a review |
-| Phone width | One column under 620 pixels |
-
-Ideas and rules came from these. No code was copied:
-- [Shape of AI](https://www.shapeof.ai/) and [AI UX Playground](https://aiuxplayground.com/patterns): presets, review before acting, restore points, honest failures
-- [transitions.dev](https://github.com/Jakubantalik/transitions.dev): motion timing
-- [Hallmark](https://github.com/Nutlope/hallmark): the basic quality rules
+| Colours | Named variables at the top of `index.html`, in a light and a dark set. The dial stays dark in both |
+| Type | Bahnschrift for headings and the dial, Segoe UI Variable for text, Cascadia Mono for keys |
+| Motion | Only for things that change. Off when Windows' animation effects are off |
+| Keyboard | Everything can be reached with Tab, arrow keys move between tabs, Escape closes a review |
+| Phone width | One column under 640 pixels |
 
 ## Develop
 
