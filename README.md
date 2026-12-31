@@ -184,6 +184,10 @@ To try it without touching the real server, point these at a copy:
 | `QWEN4_TASK` | `Qwen4 for Hermes` | The scheduled task. Empty runs `start-qwen4.ps1` directly |
 | `TUNER_PORT` | `18437` | The app's port |
 
+## License
+
+[MIT](LICENSE). The settings descriptions come from Basalt and llama.cpp, which are MIT too: see [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+
 ## Every setting and its key
 
 Descriptions are the engines' own, except for the settings this app explains itself. Made by `catalog.py`, so don't edit the tables by hand.
