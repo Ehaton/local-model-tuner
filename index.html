@@ -204,7 +204,7 @@ const cur=k=>S.values[k]??null,val=k=>k in draft?draft[k]:cur(k);
 function problem(f,v){
   if(v===null)return f.key==="model"?"The model file can't be left empty.":"";
   if(isNum(f)){if(typeof v!=="number"||Number.isNaN(v))return"Enter a number.";if(f.type==="int"&&!Number.isInteger(v))return"Enter a whole number.";
-    if(f.max!==undefined&&(v<f.min||v>f.max))return`Enter ${n3(f.min)} to ${n3(f.max)}.`}
+    if(f.max!==undefined&&(v<f.min||v>f.max))return`Enter ${n3(f.min)} to ${n3(f.max)}.`;if(f.bad&&f.bad.includes(v))return`${f.name} can't be ${v}.`}
   else if(APP.llama&&typeof v==="string"&&/[;#]/.test(v))return"llama.cpp ignores everything after ; or #."+(f.key==="samplers"?" Use Sampler seq instead.":"");
   return""}
 const risky=(f,v)=>f.risk&&(f.safe?!f.safe.includes(v):v!==null&&v!==false&&v!=="none");
@@ -227,7 +227,7 @@ function makeRow(f){
   else if(f.type==="choice")pick([[dflt,""],...f.choices.map(c=>[c,c])],v=>v||null);
   else if(f.choices)pick(f.choices.map(c=>[n3(c),c]),v=>+v);
   else if(isNum(f)){
-    if(f.slider){const r=aria(el("input",{type:"range",min:f.min,max:f.max,step:f.step}),{label:f.name+" slider"});r.oninput=()=>set(f.key,+r.value);ctl.append(r);f.in.push(r)}
+    if(f.slider){const r=aria(el("input",{type:"range",min:f.min,max:f.top??f.max,step:f.step}),{label:f.name+" slider"});r.oninput=()=>set(f.key,+r.value);ctl.append(r);f.in.push(r)}
     const n=el("input",{type:"number",id,step:f.type==="int"?1:"any",placeholder:"Default"});if(f.max!==undefined){n.min=f.min;n.max=f.max}
     n.oninput=()=>set(f.key,n.validity.badInput?NaN:n.value===""?null:+n.value);ctl.append(n);f.in.push(n)}
   else{const t=el("input",{type:"text",id,placeholder:short(dflt+(f.hint?`, takes ${f.hint}`:""),90),spellcheck:false,autocomplete:"off"});
@@ -287,7 +287,7 @@ function paint(){keep();
   $("modelName").textContent=S.modelFile||S.model;
   $("power").disabled=run;$("power").textContent=S.server==="off"?"Turn on":"Turn off";$("test").disabled=run||S.server==="off";
   for(const b of $("engines").children){aria(b,{pressed:b.dataset.k===APP.kind});b.disabled=run||b.dataset.k!==APP.kind&&!S.engines[b.dataset.k];b.title=S.engines[b.dataset.k]?"":"Not set up on this PC"}
-  move("pSpeed",v/SPEED);$("rSpeed").textContent=v?Math.round(v):"–";
+  drawSpeed(v||0);move("pSpeed",v/SPEED);$("rSpeed").textContent=v?Math.round(v):"–";
   if(S.gpu){const{used,total}=S.gpu,m=nextMemory(val);drawMem(total);move("pMem",used/total);$("rMem").textContent=gb(used);$("uMem").textContent=`of ${gb(total)} GB on the card`;
     $("pNext").hidden=m===null;if(m!==null)move("pNext",m/total);
     $("memNote").textContent=m!==null?(tight(m)?`About ${gb(m)} GB after saving. That is too tight to be reliable.`:`${APP.llama?"About":"At most about"} ${gb(m)} GB after saving`):L&&L.used?`Chat holds ${n3(L.used)} of ${n3(L.room)} tokens`:on?`${gb(total-used)} GB free on the card`:"Other apps are using this much of the card"}
@@ -297,11 +297,12 @@ function paint(){keep();
   document.querySelectorAll("#presets button,#presetForm *,#backups button,#lib button").forEach(b=>b.disabled=run||b.dataset.off==="1");
   for(const p of S.presets)if(p.box){const on=fits(p,cur),picked=c.length>0&&fits(p,val);p.box.classList.toggle("on",on);p.box.classList.toggle("picked",picked&&!on);p.tag.hidden=!on&&!picked;p.tag.textContent=on?"In use":"Picked"}
 }
-const SPEED=APP.llama?120:400;let memTotal=0;
+let SPEED=APP.llama?120:400;let memTotal=0;
 const move=(id,x)=>$(id).style.transform=`translateX(${Math.max(0,Math.min(1,x||0))*100}%)`;
 function marks(box,max,small,big){for(const e of box.querySelectorAll("i,b"))e.remove();for(let i=0;i*small<=max+.01;i++){const x=i*small,m=el("i",{className:i%big?"":"big"});m.style.left=x/max*100+"%";box.append(m);if(i%big===0){const b=el("b",{textContent:x});b.style.left=x/max*100+"%";box.append(b)}}}
 function drawMem(t){if(t===memTotal)return;memTotal=t;const g=t/1024;marks($("sMem"),g,g>40?2:1,g>40?4:g>13?4:2)}
-marks($("sSpeed"),SPEED,APP.llama?2:10,APP.llama?10:5);
+function drawSpeed(v){if(v<=SPEED&&drawSpeed.at===SPEED)return;while(v>SPEED)SPEED*=2;drawSpeed.at=SPEED;marks($("sSpeed"),SPEED,SPEED/(APP.llama?60:40),APP.llama?10:5)}
+drawSpeed(0);
 function fill(id,key,make){const b=$(id);if(b.dataset.k===key)return;b.dataset.k=key;b.replaceChildren(...make())}   // rebuild only what changed, so focus stays put
 function recent(){const r=S.live&&S.live.recent||[];if(r.length)recent.last=r;const list=r.length?r:recent.last||[];$("recentBox").hidden=!list.length;if(!list.length)return;
   if(S.live&&S.live.best)$("recentNote").textContent=`Fastest since Basalt started: ${Math.round(S.live.best)} tokens a second`;
@@ -386,7 +387,7 @@ function review(to,title,verb,fn,more=[]){
   const t=el("table",{},el("thead",{},el("tr",{},...["Setting","Now","After"].map(x=>el("th",{textContent:x})))),el("tbody",{},...keys.map(k=>{const f=BY[k]||{name:k};return el("tr",{},el("td",{},f.name,el("br"),el("code",{textContent:k})),el("td",{className:"was",textContent:short(base(fmt(cur(k),f)),120)}),el("td",{className:"to",textContent:short(base(fmt(to[k],f)),120)}))})));
   const facts=[...more],m=nextMemory(k=>k in to?to[k]:cur(k));
   if(m!==null)facts.push(`Graphics memory goes from ${gb(S.gpu.used)} to ${APP.llama?"about":"at most about"} ${gb(m)} of ${gb(S.gpu.total)} GB.`+(tight(m)?" That is too tight to be reliable.":""));
-  if("ctx-size"in to||"max-context"in to)facts.push("Hermes has its own context length. Change it there too, or long chats will fail.");
+  if("ctx-size"in to||"max-context"in to)facts.push("Hermes has its own context length. Keep it at or below this one, or long chats will fail.");
   facts.push(off?"The model is off, so this applies when you turn it on.":"The model restarts. Hermes can't use it for up to a minute.",off?"Your current settings are backed up first.":"Your current settings are backed up first, and come back if the model won't load.");
   const body=[t,el("ul",{},...facts.map(x=>el("li",{textContent:x})))];
   if(risks.length){const c=el("input",{type:"checkbox",id:"ack"});c.onchange=()=>$("dlgYes").disabled=!c.checked;

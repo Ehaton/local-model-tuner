@@ -235,9 +235,9 @@ def parse_basalt(raw):
         if r["part"] == "server": o["locked"] = "Belongs to the main server, not one model. Set it under server in basalt.json."
         elif key in B_LOCKED: o["locked"] = B_LOCKED[key]
         elif o["group"] == "Basalt's own tests": o["locked"] = "For testing Basalt itself, not for everyday use."
-        elif re.match(OTHERS, first) and "Qwen4" not in first: o["locked"] = "Only for other models."
+        elif re.match(OTHERS, first) and "Qwen4" not in first: o["only"], o["risk"], o["safe"] = True, "Only works with the models named in its description. Others may ignore it or not load.", [None, False]
         if key in B_RISKS: o["risk"], o["safe"] = B_RISKS[key]
-        elif "**Changes output.**" in r["help"]: o["risk"], o["safe"] = CHANGES, [None, "off", "0"]
+        elif "**Changes output.**" in r["help"] and not o.get("only"): o["risk"], o["safe"] = CHANGES, [None, "off", "0"]
         out.append(o)
     return out
 

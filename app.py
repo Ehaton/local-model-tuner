@@ -23,62 +23,66 @@ NOWIN = 0x08000000
 IDLE_EXIT = 240
 downloads = hub.Downloads(HERE / "downloads.json")
 
-# Friendlier names, advice and safe ranges for the settings that matter most here. Every other setting comes from catalog.py.
+# Friendlier names, advice and ranges for the settings that matter most here. Every other setting comes from catalog.py.
+# A range is what the engine accepts, not what suits one PC or model. "top" ends a slider earlier, "bad" holds values the engine refuses.
+M = 1048576
+CONTEXTS = [4096, 8192, 16384, 32768, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, M]
 TUNED = [
-    dict(key="n-cpu-moe", main=True, name="Layers kept in system RAM", min=0, max=40, step=1, slider=True,
+    dict(key="n-cpu-moe", main=True, name="Layers kept in system RAM", min=0, max=999, top=100, step=1, slider=True,
          help="Lower is faster but uses more graphics memory: about 0.5 GB per layer. Raise it if other apps need the card."),
-    dict(key="ctx-size", main=True, name="Context length", min=8192, max=262144, step=1024, unit="tokens",
-         choices=[32768, 65536, 98304, 131072],
-         help="How much the model can hold at once. Hermes expects 131,072. If you go lower, change it in Hermes too, or long chats will fail."),
-    dict(key="reasoning-budget", main=True, name="Thinking limit", min=0, max=65536, step=512, unit="tokens",
-         help="Thinking stops here and the answer starts. 0 turns thinking off."),
-    dict(key="temp", main=True, name="Temperature", min=0, max=2, step=0.05, slider=True,
+    dict(key="ctx-size", main=True, name="Context length", min=512, max=M, step=1024, unit="tokens", choices=CONTEXTS,
+         help="How much the model can hold at once. Longer uses more memory, and each model has its own limit. Hermes has its own context length: keep it at or below this one, or long chats will fail."),
+    dict(key="reasoning-budget", main=True, name="Thinking limit", min=-1, max=M, step=512, unit="tokens",
+         help="Thinking stops here and the answer starts. 0 turns thinking off, -1 means no limit."),
+    dict(key="temp", main=True, name="Temperature", min=0, max=5, top=2, step=0.05, slider=True,
          help="Higher gives more varied answers, lower more predictable ones. Qwen suggests 1.0 with thinking, 0.7 without."),
-    dict(key="sleep-idle-seconds", main=True, name="Free the card after", min=60, max=86400, step=60, unit="seconds idle",
-         help="The next message then takes about 20 seconds longer, while the model loads."),
-    dict(key="cache-ram", name="Prompt cache", min=0, max=8192, step=256, unit="MB",
-         help="Lets agents take turns without rereading their whole chat. Uses system RAM. 0 turns it off."),
-    dict(key="spec-draft-n-max", name="Tokens guessed ahead", min=1, max=4, step=1, slider=True,
-         help="The model guesses this many tokens, then checks them. 3 was no faster than 2 on this PC."),
-    dict(key="threads", name="Processor threads", min=1, max=20, step=1,
-         help="Used for the layers kept in system RAM. 6 matches this PC's fast cores."),
-    dict(key="top-p", name="Top P", min=0.05, max=1, step=0.01, slider=True,
+    dict(key="sleep-idle-seconds", main=True, name="Free the card after", min=-1, max=2592000, bad=[0], step=60, unit="seconds idle",
+         help="The next message then takes longer, while the model loads. -1 never frees it."),
+    dict(key="cache-ram", name="Prompt cache", min=-1, max=M, step=256, unit="MB",
+         help="Lets agents take turns without rereading their whole chat. Uses system RAM. 0 turns it off, -1 means no limit."),
+    dict(key="spec-draft-n-max", name="Tokens guessed ahead", min=1, max=64, top=16, step=1, slider=True,
+         help="The model guesses this many tokens, then checks them. 2 or 3 suits most models. More helps only when the guesses are good."),
+    dict(key="threads", name="Processor threads", min=-1, max=1024, bad=[0], step=1,
+         help="Used for the layers kept in system RAM. Your processor's number of fast cores is a good start. -1 lets llama.cpp choose."),
+    dict(key="top-p", name="Top P", min=0.01, max=1, step=0.01, slider=True,
          help="Leaves out unlikely words. Qwen suggests 0.95 with thinking, 0.8 without."),
-    dict(key="top-k", name="Top K", min=0, max=200, step=1,
+    dict(key="top-k", name="Top K", min=0, max=1000000, step=1,
          help="Picks from this many likely words. Qwen suggests 20. 0 means no limit."),
     dict(key="min-p", name="Min P", min=0, max=1, step=0.01,
          help="Drops words far less likely than the best one. Qwen suggests 0."),
-    dict(key="presence-penalty", name="Presence penalty", min=0, max=2, step=0.1, slider=True,
+    dict(key="presence-penalty", name="Presence penalty", min=-2, max=2, step=0.1, slider=True,
          help="Discourages repetition. Qwen suggests 0 with thinking. High values can mix languages."),
-    dict(key="n-predict", name="Longest reply", min=256, max=131072, step=256, unit="tokens",
-         help="Counts thinking and answer together, so keep it above the thinking limit."),
-    dict(key="image-max-tokens", name="Picture detail", min=256, max=16384, step=256, unit="tokens",
+    dict(key="n-predict", name="Longest reply", min=-1, max=M, bad=[0], step=256, unit="tokens",
+         help="Counts thinking and answer together, so keep it above the thinking limit. -1 means no limit."),
+    dict(key="image-max-tokens", name="Picture detail", min=1, max=65536, step=256, unit="tokens",
          help="Higher reads small text better but takes longer and uses more graphics memory."),
-    dict(key="parallel", name="Chats at once", min=-1, max=16, step=1, help="How many replies the model writes at the same time. Keep it at 1 with this model."),
+    dict(key="parallel", name="Chats at once", min=-1, max=256, bad=[0], step=1, help="How many replies the model writes at the same time. They share the context length. -1 lets llama.cpp choose."),
 ]
 TUNED_BASALT = [
-    dict(key="vram-reserve-mib", main=True, name="Graphics memory kept free", min=256, max=16384, step=256, unit="MiB",
+    dict(key="vram-reserve-mib", main=True, name="Graphics memory kept free", min=0, max=98304, step=256, unit="MiB",
          help="Basalt fills the rest of the card with the model. Raise this if other apps need the card. Answers then get slower."),
-    dict(key="max-context", main=True, name="Context length", min=8192, max=262144, step=1024, unit="tokens", choices=[32768, 65536, 98304, 131072],
-         help="How much the model can hold at once. Hermes expects 131,072. If you go lower, change it in Hermes too, or long chats will fail."),
-    dict(key="reasoning-budget-tokens", main=True, name="Thinking limit", min=0, max=65536, step=512, unit="tokens",
+    dict(key="max-context", main=True, name="Context length", min=512, max=M, step=1024, unit="tokens", choices=CONTEXTS,
+         help="How much the model can hold at once. Longer uses more memory, and each model has its own limit. Hermes has its own context length: keep it at or below this one, or long chats will fail."),
+    dict(key="reasoning-budget-tokens", main=True, name="Thinking limit", min=0, max=M, step=512, unit="tokens",
          help="Thinking stops here and the answer starts. 0 means no limit."),
-    dict(key="temperature", main=True, name="Temperature", min=0, max=2, step=0.05, slider=True,
+    dict(key="temperature", main=True, name="Temperature", min=0, max=5, top=2, step=0.05, slider=True,
          help="Higher gives more varied answers, lower more predictable ones. Hermes can send its own value instead."),
-    dict(key="idle-unload", main=True, name="Free the card after", min=60, max=86400, step=60, unit="seconds idle",
-         help="The next message then takes about 30 seconds longer, while the model loads."),
-    dict(key="prefill", name="Prompt chunk", ideas=["auto", "2048", "4096", "8192"], help="How many tokens are read at a time. 8192 read long chats fastest on this PC."),
-    dict(key="resident-budget-gib", name="Model parts kept in RAM", type="float", min=0, max=24, step=0.5, unit="GiB",
-         help="More can speed up writing, but this PC needs its RAM for other apps. 1 left about 6 GB free here."),
-    dict(key="conversation-cache-mib", name="Chat cache in RAM", min=0, max=8192, step=256, unit="MiB",
+    dict(key="idle-unload", main=True, name="Free the card after", min=1, max=2592000, step=60, unit="seconds idle",
+         help="The next message then takes longer, while the model loads. Leave it empty to never free it."),
+    dict(key="prefill", name="Prompt chunk", ideas=["auto", "2048", "4096", "8192"], help="How many tokens are read at a time. 8192 read long chats fastest on an RTX 3090."),
+    dict(key="kv", name="Chat memory format", ideas=["int8", "nvfp4", "fp16"],
+         help="How the context is stored on the card. Smaller formats leave room for a longer one: int8 takes about half of fp16, nvfp4 about a quarter. Not every model can use every format."),
+    dict(key="resident-budget-gib", name="Model parts kept in RAM", type="float", min=0, max=1024, step=0.5, unit="GiB",
+         help="More can speed up writing, but leaves less RAM for other apps."),
+    dict(key="conversation-cache-mib", name="Chat cache in RAM", min=0, max=M, step=256, unit="MiB",
          help="Lets agents take turns without rereading their whole chat. 0 turns it off."),
-    dict(key="conversation-cache-disk-mib", name="Chat cache on the SSD", min=0, max=65536, step=1024, unit="MiB",
+    dict(key="conversation-cache-disk-mib", name="Chat cache on the SSD", min=0, max=4 * M, step=1024, unit="MiB",
          help="Holds the chats that don't fit in RAM, so agents resume in about a second. 0 turns it off."),
-    dict(key="top-p", name="Top P", min=0.05, max=1, step=0.01, slider=True, help="Leaves out unlikely words."),
-    dict(key="top-k", name="Top K", min=0, max=200, step=1, help="Picks from this many likely words. 0 means no limit."),
+    dict(key="top-p", name="Top P", min=0.01, max=1, step=0.01, slider=True, help="Leaves out unlikely words."),
+    dict(key="top-k", name="Top K", min=0, max=1000000, step=1, help="Picks from this many likely words. 0 means no limit."),
     dict(key="min-p", name="Min P", min=0, max=1, step=0.01, help="Drops words far less likely than the best one."),
-    dict(key="presence-penalty", name="Presence penalty", min=0, max=2, step=0.1, slider=True, help="Discourages repetition. High values can mix languages."),
-    dict(key="max-running", name="Chats at once", min=1, max=8, step=1, help="How many replies the model writes at the same time. The others wait their turn."),
+    dict(key="presence-penalty", name="Presence penalty", min=-2, max=2, step=0.1, slider=True, help="Discourages repetition. High values can mix languages."),
+    dict(key="max-running", name="Chats at once", min=1, max=64, step=1, help="How many replies the model writes at the same time. The others wait their turn."),
 ]
 NOT_FILES = {"log-file", "lookup-cache-dynamic", "tts-lang"}   # made by llama.cpp, or not a file at all
 
@@ -251,6 +255,7 @@ def clean(values):
             else: v = round(v, 6)
             lo, hi = f.get("min", -1e12), f.get("max", 1e12)
             if not lo <= v <= hi: raise Problem(f"{name} must be from {lo:,} to {hi:,}.")
+            if v in f.get("bad", ()): raise Problem(f"{name} can't be {v}.")
         else:
             v = v.strip() if isinstance(v, str) else ""
             if not v or len(v) > 4000: raise Problem(f"{name} needs some text.")
@@ -438,12 +443,19 @@ def family(name):
 # Settings that suit one model and can stop another from loading. A different kind of model starts without them.
 FITTED_LLAMA = ("n-cpu-moe", "n-gpu-layers", "fit", "override-tensor", "lazy-mode", "spec-type", "spec-draft-n-max")
 FITTED_BASALT = ("kv", "ple-io", "vision", "prefill")
+def fitted_basalt(): return (*FITTED_BASALT, *(f["key"] for f in FIELDS if f.get("only")))
+
+def too_long(values):
+    """Basalt refuses a context above the model's own limit, unless RoPE scaling stretches it. Say so before a restart."""
+    if KIND != "basalt" or values.get("rope-scaling") not in (None, "none"): return
+    f = family(Path(values.get("model") or "").name); limit, want = (f or {}).get("maxContext"), values.get("max-context")
+    if limit and isinstance(want, int) and want > limit: raise Problem(f"{f['id']} holds at most {limit:,} tokens. Choose a shorter context length.")
 
 def switch_to(m, now, arch):
     """The settings to change to run this model instead of the current one."""
     if m["engine"] == "basalt":
         new, old = family(m["name"]), family(Path(now.get("model", "")).name); out = {"model": Path(m["path"]).as_posix()}; size, limit = "max-context", (new or {}).get("maxContext")
-        if not new or not old or new["id"] != old["id"]: out.update(dict.fromkeys(FITTED_BASALT)); out["kv"] = next(iter(((new or {}).get("recommend") or {}).get("kv") or []), None)
+        if not new or not old or new["id"] != old["id"]: out.update(dict.fromkeys(fitted_basalt())); out["kv"] = next(iter(((new or {}).get("recommend") or {}).get("kv") or []), None)
     else:
         out = {"model": m["path"], "mmproj": m["reader"] or None}; size, limit = "ctx-size", m.get("context")
         if not arch or m.get("arch") != arch: out.update(dict.fromkeys(FITTED_LLAMA))
@@ -547,6 +559,7 @@ def do_apply(b):
     merged = {**values_of(text), **vals}; longest, think = merged.get("n-predict"), merged.get("reasoning-budget")
     if isinstance(longest, int) and isinstance(think, int) and 0 <= longest <= think:
         raise Problem("Longest reply must be higher than the thinking limit, or there's no room for an answer.")
+    too_long(merged)
     new = (b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b"") + edit(text, vals).encode()
     if new == raw: raise Problem("Nothing has changed.")
     engine_check(new)

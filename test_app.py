@@ -66,6 +66,13 @@ class T(unittest.TestCase):
         self.assertFalse(catalog.risky("parallel", 1) or catalog.risky("cors-origins", "localhost") or catalog.risky("tools", None))
     def test_readme_tables_are_current(self):
         for kind in ("llama", "basalt"): self.assertIn(app.settings_doc(kind), Path(app.HERE / "README.md").read_text("utf-8"), "Run: python catalog.py")
+    def test_ranges_reach_what_the_engine_takes(self):
+        for v in ({"ctx-size": 1048576}, {"reasoning-budget": -1}, {"cache-ram": -1}, {"n-predict": -1}, {"threads": 128}, {"n-cpu-moe": 200}, {"presence-penalty": -2}, {"sleep-idle-seconds": -1}): self.assertEqual(app.clean(v), v)
+        for v in ({"ctx-size": 2097152}, {"parallel": 0}, {"sleep-idle-seconds": 0}, {"threads": 0}, {"n-predict": 0}):
+            with self.assertRaises(app.Problem): app.clean(v)
+        for f in (*app.TUNED, *app.TUNED_BASALT):
+            self.assertLessEqual(f.get("top", 0), f.get("max", 0), f["key"])
+            if "choices" in f: self.assertEqual(f["choices"][-1], f["max"])
     def test_turning_on_needs_a_model(self):
         app.INI.write_text("[m]\nctx-size = 8192\n", "utf-8"); c, b = post("power", {"on": True}); self.assertEqual(c, 400); self.assertIn("Choose a model first", b["error"])
     def test_start_runs_the_script_when_there_is_no_task(self):
@@ -163,13 +170,15 @@ class Basalt(unittest.TestCase):
         self.assertGreater(len(app.FIELDS), 200); self.assertEqual({f["key"] for f in app.TUNED_BASALT} - set(app.BY_KEY), set())
         for p in app.BUILTIN.values(): app.clean(p["values"])
         for f in app.FIELDS: self.assertIn(f["group"], catalog.ORDER); self.assertTrue(f["help"] or f.get("locked"), f["key"])
-        for k in ("port", "alias", "rope-scale", "diag-rows", "idle-sleep"): self.assertTrue(app.BY_KEY[k].get("locked"), k)
+        for k in ("port", "alias", "diag-rows", "idle-sleep"): self.assertTrue(app.BY_KEY[k].get("locked"), k)
         for k in ("prefill", "kv", "expert-cache"): self.assertFalse(app.BY_KEY[k].get("locked"), k)
     def test_bad_input_and_warnings(self):
         for v in ({"model": None}, {"model": "C:\\none.basalt"}, {"port": 1}, {"alias": "x"}, {"temp": 1}, {"temperature": 9}, {"max-running": 1.5}, {"terse": "on"}, {"script-filter": "maybe"}):
             with self.assertRaises(app.Problem): app.clean(v)
         with mock.patch.object(app, "server_state", return_value="off"):
             for v in ({"max-running": 2}, {"draft-log": "x.log"}, {"conversation-cache-disk-mib": 1024}): self.assertIn("Confirm", post("apply", {"values": v})[1]["error"])
+        for v in ({"max-context": 1048576}, {"conversation-cache-mib": 65536}, {"max-running": 64}, {"rope-scaling": "yarn"}): self.assertEqual(app.clean(v), v)
+        self.assertTrue(app.risky("rope-scaling", "yarn")); self.assertIn("vram-elastic", app.fitted_basalt())
         self.assertFalse(app.risky("max-running", 1) or app.risky("conversation-cache-disk-mib", 0) or app.risky("lptune", False) or app.risky("temperature", 1))
     def test_save_backup_and_restore(self):
         before = app.INI.read_bytes()
@@ -231,6 +240,9 @@ class Basalt(unittest.TestCase):
         fams = [dict(id="Qwen4-35B-A3B", maxContext=1048576, recommend={"kv": ["int8"]}), dict(id="Tiny-1B", maxContext=65536, recommend={"kv": ["fp8"]})]
         now = {"model": "C:/m/Qwen4-35B-A3B-x.basalt", "kv": "int8", "prefill": "8192", "max-context": 131072}
         with mock.patch.object(app, "families", return_value=fams):
+            for want, model in ((1048576, "Qwen4-35B-A3B-x"), (65536, "Tiny-1B-y"), (1048576, "Unknown-9B")): app.too_long({"model": f"C:/m/{model}.basalt", "max-context": want})
+            app.too_long({"model": "C:/m/Tiny-1B-y.basalt", "max-context": 262144, "rope-scaling": "yarn"})
+            with self.assertRaises(app.Problem): app.too_long({"model": "C:/m/Tiny-1B-y.basalt", "max-context": 131072})
             self.assertEqual(app.switch_to(dict(engine="basalt", name="Tiny-1B-NVFP4.basalt", path="C:/m/t.basalt"), now, None), {"model": "C:/m/t.basalt", "kv": "fp8", "prefill": None, "max-context": 65536})
             self.assertEqual(app.switch_to(dict(engine="basalt", name="Qwen4-35B-A3B-y.basalt", path="C:/m/y.basalt"), now, None), {"model": "C:/m/y.basalt"})
     def test_live_readings(self):

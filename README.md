@@ -100,6 +100,8 @@ Basalt's models go in the folder of the model named in `basalt.json`.
 - One download at a time. Unfinished ones are kept in `downloads.json` and can be resumed later.
 - **Models that need a Hugging Face sign-in can't be downloaded.** The app has no account and never asks for a token.
 
+**Long context.** The list goes up to 1,048,576 tokens (1M). Each model has its own limit: llama.cpp's are shown under **Models**, and for Basalt the app refuses a longer one. Long context needs a lot of memory. On Basalt, **Chat memory format** `nvfp4` uses about half of what `int8` does, if the model supports it.
+
 **Using a different kind of model.** The name Hermes asks for stays the same, so Hermes needs no change. Settings made for the old model go back to automatic: `kv`, `ple-io`, `vision` and `prefill` for Basalt; layer placement and guessing ahead for llama.cpp. If the model holds less than your context length, that's lowered too, and Hermes needs the same number.
 
 ## In Hermes
@@ -180,7 +182,7 @@ Every `POST` needs the token of the open page.
 **Listed but not editable**, with the reason shown in the app:
 - Options the main server controls, such as `host`, `port` and `models-max`. llama.cpp drops them from a model's section, so they belong in `start-qwen4.ps1`.
 - Secrets, such as `api-key` and `hf-token`. The app never shows or stores them.
-- For Basalt: settings for other models, for testing Basalt itself, and the model name Hermes asks for.
+- For Basalt: settings for testing Basalt itself, and the model name Hermes asks for.
 - Commands such as `version`, options llama.cpp has removed, and shortcuts that switch to a different model.
 
 **Safety**
@@ -238,7 +240,7 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | llama.cpp default | What it does |
 |---|---|---|---|---|
-| `n-cpu-moe` | Layers kept in system RAM | Whole number, 0 to 40 |  | Lower is faster but uses more graphics memory: about 0.5 GB per layer. Raise it if other apps need the card. |
+| `n-cpu-moe` | Layers kept in system RAM | Whole number, 0 to 999 |  | Lower is faster but uses more graphics memory: about 0.5 GB per layer. Raise it if other apps need the card. |
 | `batch-size` | Batch size | Whole number | 2048 | Logical maximum batch size (default: 2048) |
 | `ubatch-size` | Ubatch size | Whole number | 512 | Physical maximum batch size (default: 512) |
 | `flash-attn` | Flash attn | on, off, auto |  | Set Flash Attention use ('on', 'off', or 'auto', default: 'auto') |
@@ -273,9 +275,9 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | llama.cpp default | What it does |
 |---|---|---|---|---|
-| `ctx-size` | Context length | Whole number, 8,192 to 262,144 | 0, 0 = loaded from model | How much the model can hold at once. Hermes expects 131,072. If you go lower, change it in Hermes too, or long chats will fail. |
-| `cache-ram` | Prompt cache | Whole number, 0 to 8,192 | 8192, 0 for decision models, -1 - no limit, 0 - disable | Lets agents take turns without rereading their whole chat. Uses system RAM. 0 turns it off. |
-| `n-predict` | Longest reply | Whole number, 256 to 131,072 | -1, -1 = infinity | Counts thinking and answer together, so keep it above the thinking limit. |
+| `ctx-size` | Context length | Whole number, 512 to 1,048,576 | 0, 0 = loaded from model | How much the model can hold at once. Longer uses more memory, and each model has its own limit. Hermes has its own context length: keep it at or below this one, or long chats will fail. |
+| `cache-ram` | Prompt cache | Whole number, -1 to 1,048,576 | 8192, 0 for decision models, -1 - no limit, 0 - disable | Lets agents take turns without rereading their whole chat. Uses system RAM. 0 turns it off, -1 means no limit. |
+| `n-predict` | Longest reply | Whole number, -1 to 1,048,576 | -1, -1 = infinity | Counts thinking and answer together, so keep it above the thinking limit. -1 means no limit. |
 | `keep` | Keep | Whole number | 0, -1 = all | Number of tokens to keep from the initial prompt (default: 0, -1 = all) |
 | `swa-full` | SWA full | On, or leave out | false | Use full-size SWA cache (default: false) |
 | `rope-scaling` | RoPE scaling | none, linear, yarn |  | RoPE frequency scaling method, defaults to linear unless specified by the model |
@@ -307,11 +309,11 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | llama.cpp default | What it does |
 |---|---|---|---|---|
-| `temp` | Temperature | Number, 0 to 2 | 0.80 | Higher gives more varied answers, lower more predictable ones. Qwen suggests 1.0 with thinking, 0.7 without. |
-| `top-p` | Top P | Number, 0.05 to 1 | 0.95, 1.0 = disabled | Leaves out unlikely words. Qwen suggests 0.95 with thinking, 0.8 without. |
-| `top-k` | Top K | Whole number, 0 to 200 | 40, 0 = disabled | Picks from this many likely words. Qwen suggests 20. 0 means no limit. |
+| `temp` | Temperature | Number, 0 to 5 | 0.80 | Higher gives more varied answers, lower more predictable ones. Qwen suggests 1.0 with thinking, 0.7 without. |
+| `top-p` | Top P | Number, 0.01 to 1 | 0.95, 1.0 = disabled | Leaves out unlikely words. Qwen suggests 0.95 with thinking, 0.8 without. |
+| `top-k` | Top K | Whole number, 0 to 1,000,000 | 40, 0 = disabled | Picks from this many likely words. Qwen suggests 20. 0 means no limit. |
 | `min-p` | Min P | Number, 0 to 1 | 0.05, 0.0 = disabled | Drops words far less likely than the best one. Qwen suggests 0. |
-| `presence-penalty` | Presence penalty | Number, 0 to 2 | 0.00, 0.0 = disabled | Discourages repetition. Qwen suggests 0 with thinking. High values can mix languages. |
+| `presence-penalty` | Presence penalty | Number, -2 to 2 | 0.00, 0.0 = disabled | Discourages repetition. Qwen suggests 0 with thinking. High values can mix languages. |
 | `samplers` | Samplers | Text | penalties;dry;top_n_sigma;top_k;typ_p;top_p;min_p;xtc;temper | Samplers that will be used for generation in the order, separated by ';' (default: penalties;dry;top_n_sigma;top_k;typ_p;top_p;min_p;xtc;temperature) |
 | `seed` | Seed | Whole number | -1, use random seed for -1 | RNG seed (default: -1, use random seed for -1) |
 | `sampler-seq` | Sampler seq | Text | edskypmxt | Simplified sequence for samplers that will be used (default: edskypmxt) |
@@ -348,7 +350,7 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | llama.cpp default | What it does |
 |---|---|---|---|---|
-| `reasoning-budget` | Thinking limit | Whole number, 0 to 65,536 | -1 | Thinking stops here and the answer starts. 0 turns thinking off. |
+| `reasoning-budget` | Thinking limit | Whole number, -1 to 1,048,576 | -1 | Thinking stops here and the answer starts. 0 turns thinking off, -1 means no limit. |
 | `escape` | Escape | On or off | true | Whether to process escapes sequences (\n, \r, \t, \', \", \\) (default: true) |
 | `reverse-prompt` | Reverse prompt | Text |  | Halt generation at PROMPT, return control in interactive mode |
 | `special` | Special | On, or leave out | false | Special tokens output enabled (default: false) |
@@ -370,7 +372,7 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | llama.cpp default | What it does |
 |---|---|---|---|---|
-| `spec-draft-n-max` | Tokens guessed ahead | Whole number, 1 to 4 | 3 | The model guesses this many tokens, then checks them. 3 was no faster than 2 on this PC. |
+| `spec-draft-n-max` | Tokens guessed ahead | Whole number, 1 to 64 | 3 | The model guesses this many tokens, then checks them. 2 or 3 suits most models. More helps only when the guesses are good. |
 | `spec-draft-type-k` | Guessing draft type k | Text | f16 | KV cache data type for K for the draft model allowed values: f32, f16, bf16, f8_e4m3, q8_0, q4_0, q4_1, iq4_nl, q5_0, q5_1 (default: f16) |
 | `spec-draft-type-v` | Guessing draft type v | Text | f16 | KV cache data type for V for the draft model allowed values: f32, f16, bf16, f8_e4m3, q8_0, q4_0, q4_1, iq4_nl, q5_0, q5_1 (default: f16) |
 | `spec-draft-hf` | Guessing draft Hugging Face | Text | unused | Same as --hf-repo, but for the draft model (default: unused) **Warning: Downloads a file from the internet the next time the model loads.** |
@@ -427,7 +429,7 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | llama.cpp default | What it does |
 |---|---|---|---|---|
-| `threads` | Processor threads | Whole number, 1 to 20 | -1 | Used for the layers kept in system RAM. 6 matches this PC's fast cores. |
+| `threads` | Processor threads | Whole number, -1 to 1,024 | -1 | Used for the layers kept in system RAM. Your processor's number of fast cores is a good start. -1 lets llama.cpp choose. |
 | `threads-batch` | Threads batch | Whole number | same as --threads | Number of threads to use during batch and prompt processing (default: same as --threads) |
 | `cpu-mask` | CPU mask | Text | "" | CPU affinity mask: arbitrarily long hex. Complements cpu-range (default: "") |
 | `cpu-range` | CPU range | Text |  | Range of CPUs for affinity. Complements --cpu-mask |
@@ -447,7 +449,7 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | llama.cpp default | What it does |
 |---|---|---|---|---|
-| `image-max-tokens` | Picture detail | Whole number, 256 to 16,384 | read from model | Higher reads small text better but takes longer and uses more graphics memory. |
+| `image-max-tokens` | Picture detail | Whole number, 1 to 65,536 | read from model | Higher reads small text better but takes longer and uses more graphics memory. |
 | `mmproj` | Picture reader | Text |  | Path to a multimodal projector file. see tools/mtmd/README.md note: if -hf is used, this argument can be omitted |
 | `mmproj-url` | Picture reader address | Text |  | URL to a multimodal projector file. see tools/mtmd/README.md **Warning: Downloads a file from the internet the next time the model loads.** |
 | `mmproj-auto` | Picture reader auto | On or off | enabled | Whether to use multimodal projector file (if available), useful when using -hf (default: enabled) |
@@ -518,8 +520,8 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | llama.cpp default | What it does |
 |---|---|---|---|---|
-| `sleep-idle-seconds` | Free the card after | Whole number, 60 to 86,400 | -1; -1 = disabled | The next message then takes about 20 seconds longer, while the model loads. |
-| `parallel` | Chats at once | Whole number, -1 to 16 | -1, -1 = auto | How many replies the model writes at the same time. Keep it at 1 with this model. **Warning: Two or more at once crashed the graphics card with this model (llama.cpp issue 33673). The check after saving won't catch it.** |
+| `sleep-idle-seconds` | Free the card after | Whole number, -1 to 2,592,000 | -1; -1 = disabled | The next message then takes longer, while the model loads. -1 never frees it. |
+| `parallel` | Chats at once | Whole number, -1 to 256 | -1, -1 = auto | How many replies the model writes at the same time. They share the context length. -1 lets llama.cpp choose. **Warning: Two or more at once crashed the graphics card with this model (llama.cpp issue 33673). The check after saving won't catch it.** |
 | `reuse-port` | Reuse port | On, or leave out | disabled | Allow multiple sockets to bind to the same port (default: disabled) |
 | `path` | Path | Text |  | Path to serve static files from (default: ) |
 | `cors-origins` | CORS origins | Text | * | Comma-separated list of allowed origins for CORS (default: *) if set to special value 'localhost', only allow same-origin requests (e.g. the built-in UI) **Warning: Websites open in your browser could use the model.** |
@@ -609,11 +611,11 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | Basalt default | What it does |
 |---|---|---|---|---|
-| `vram-reserve-mib` | Graphics memory kept free | Whole number, 256 to 16,384 | unset: each model's own spare (700 on Flash-Next, which lowe | Basalt fills the rest of the card with the model. Raise this if other apps need the card. Answers then get slower. |
-| `idle-unload` | Free the card after | Number, 60 to 86,400 | off | The next message then takes about 30 seconds longer, while the model loads. |
-| `prefill` | Prompt chunk | Text | auto | How many tokens are read at a time. 8192 read long chats fastest on this PC. |
-| `resident-budget-gib` | Model parts kept in RAM | Number, 0 to 24 | auto | More can speed up writing, but this PC needs its RAM for other apps. 1 left about 6 GB free here. |
-| `max-running` | Chats at once | Whole number, 1 to 8 | 1 | How many replies the model writes at the same time. The others wait their turn. **Warning: More than one chat at once hasn't been tested with this model on this card, and it uses more graphics memory.** |
+| `vram-reserve-mib` | Graphics memory kept free | Whole number, 0 to 98,304 | unset: each model's own spare (700 on Flash-Next, which lowe | Basalt fills the rest of the card with the model. Raise this if other apps need the card. Answers then get slower. |
+| `idle-unload` | Free the card after | Number, 1 to 2,592,000 | off | The next message then takes longer, while the model loads. Leave it empty to never free it. |
+| `prefill` | Prompt chunk | Text | auto | How many tokens are read at a time. 8192 read long chats fastest on an RTX 3090. |
+| `resident-budget-gib` | Model parts kept in RAM | Number, 0 to 1,024 | auto | More can speed up writing, but leaves less RAM for other apps. |
+| `max-running` | Chats at once | Whole number, 1 to 64 | 1 | How many replies the model writes at the same time. The others wait their turn. **Warning: More than one chat at once hasn't been tested with this model on this card, and it uses more graphics memory.** |
 | `min-free-vram-wait` | Min free VRAM wait | Number | 15 | How long a load waits for the VRAM to come back above `min-free-vram-mib` before it answers 503; the same wait covers a wake from sleep. `0` waits without a limit: the request holds its model's turn until the memory is free, so what ends it is the memory or the server shutting down, not a ceiling. memory floors |
 | `gpu` | GPU | Text | GPU 0 alone | Cards, numbered as `nvidia-smi`. The first is the main card; `all` is every visible card in order. Unset with more cards visible: one warning at start. `basalt` and `basalt-bench` take it too. GPUs |
 | `gpu-mode` | GPU mode | Text | none | What the cards do together. Required when `gpu` names two or more cards, an error with one. `basalt` and `basalt-bench` take it too. GPUs |
@@ -621,7 +623,10 @@ Descriptions are the engines' own, except for the settings this app explains its
 | `min-free-vram-mib` | Min free VRAM | Whole number | off | Load an unloaded model only when this much VRAM is free; else 503. |
 | `kv-resident` | KV resident | Text | 0 | Qwen3.8-Flash-Next, Qwen4-35B-A3B and Qwen3.8-27B: keep N cells of KV in VRAM and the rest in pinned RAM (`int8`, `k8v5` and `nvfp4` slots share batch windows on Flash-Next/Qwen4-35B-A3B; Qwen3.8-27B keeps the first N positions on the card and reads the rest over the bus, guide). Mistral 5 Nano: ... |
 | `stall-seconds` | Stall | Whole number | 60 (0 = never) | End the engine when a served request's heartbeat (a token, a prompt chunk, a verify window) stops for this long, so the server starts it again instead of a stuck kernel holding the GPU. Raise it on a pack whose prompt layers read experts from the SSD: such a layer can take longer than a decode ... |
+| `release-vram-commit` | Release VRAM commit | On or off | off | Flash-Next only, Windows. Release eligible GPU eviction backing allocations of at least 64 MiB created after context setup once the model is loaded and between requests. If another program then pushes the engine's VRAM out, the engine can hang. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
 | `ram-reserve-mib` | RAM reserve | Whole number | 2048 | RAM left free for the rest of the system. The expert tiers take what is above it after the engine's own host buffers, and the serving RAM guard holds it. `0` keeps nothing and turns the guard off. memory floors |
+| `vram-elastic` | VRAM elastic | On or off | off | Flash-Next only. Hold the expert cache in segments so `POST /v1/vram` can lend VRAM between requests (queued while a request runs). **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `vram-segment-mib` | VRAM segment | Whole number | 512 | Flash-Next only. Segment size for `vram-elastic`. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
 | `expert-cache` | Expert cache | Text | auto | Expert blobs kept in VRAM. `auto` takes what fits after weights, session and reserve. A count is honoured exactly or the start is refused with a one-line message (what fits, the free VRAM, the reserve); it is never trimmed. |
 | `peer-exclusive` | Peer exclusive | On or off |  | with --resident-experts: experts on the peer are held only there, not also in RAM (less RAM). The peer is filled from the file; swaps move peer-held experts between the GPUs and RAM through host memory. Auto when not set (on only when it keeps every expert off the SSD). |
 | `peer-reserve-mib` | Peer reserve | Text | 600 | VRAM each peer card keeps free (a list gives one value per peer, in `gpu` order) after its experts and prompt buffers. Raise it when the start says the peer's buffers do not fit. GPUs |
@@ -631,9 +636,6 @@ Descriptions are the engines' own, except for the settings this app explains its
 | `resident-cpu-experts` | Resident CPU experts | On or off | off (implied by resident-experts) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. With `mmap-experts`: keep RAM-resident experts in ordinary RAM. |
 | `resident-experts` | Resident experts | On or off | on with a profile | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Keep experts the GPU does not hold in page-locked RAM. Falls back to a file mapping when RAM is short. |
 | `idle-sleep` | Idle sleep | Not editable | off | Sleep after this long idle: VRAM freed, RAM kept, wake in seconds. Linux only. running **Works only on Linux. Use the idle setting that unloads the model instead.** |
-| `release-vram-commit` | Release VRAM commit | Not editable | off | Flash-Next only, Windows. Release eligible GPU eviction backing allocations of at least 64 MiB created after context setup once the model is loaded and between requests. If another program then pushes the engine's VRAM out, the engine can hang. **Only for other models.** |
-| `vram-elastic` | VRAM elastic | Not editable | off | Flash-Next only. Hold the expert cache in segments so `POST /v1/vram` can lend VRAM between requests (queued while a request runs). **Only for other models.** |
-| `vram-segment-mib` | VRAM segment | Not editable | 512 | Flash-Next only. Segment size for `vram-elastic`. **Only for other models.** |
 
 </details>
 
@@ -641,16 +643,28 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | Basalt default | What it does |
 |---|---|---|---|---|
-| `max-context` | Context length | Whole number, 8,192 to 262,144 | 8192 | How much the model can hold at once. Hermes expects 131,072. If you go lower, change it in Hermes too, or long chats will fail. |
-| `conversation-cache-mib` | Chat cache in RAM | Whole number, 0 to 8,192 | 0 (off) | Lets agents take turns without rereading their whole chat. 0 turns it off. |
-| `conversation-cache-disk-mib` | Chat cache on the SSD | Whole number, 0 to 65,536 | 0 (off) | Holds the chats that don't fit in RAM, so agents resume in about a second. 0 turns it off. **Warning: Keeps chat contents on your SSD, where anything running as you can read them.** |
+| `max-context` | Context length | Whole number, 512 to 1,048,576 | 8192 | How much the model can hold at once. Longer uses more memory, and each model has its own limit. Hermes has its own context length: keep it at or below this one, or long chats will fail. |
+| `kv` | Chat memory format | Text | Flash-Next fp16, Qwen4-35B-A3B fp16, DeepSeek fp8, Qwen3.8-2 | How the context is stored on the card. Smaller formats leave room for a longer one: int8 takes about half of fp16, nvfp4 about a quarter. Not every model can use every format. |
+| `conversation-cache-mib` | Chat cache in RAM | Whole number, 0 to 1,048,576 | 0 (off) | Lets agents take turns without rereading their whole chat. 0 turns it off. |
+| `conversation-cache-disk-mib` | Chat cache on the SSD | Whole number, 0 to 4,194,304 | 0 (off) | Holds the chats that don't fit in RAM, so agents resume in about a second. 0 turns it off. **Warning: Keeps chat contents on your SSD, where anything running as you can read them.** |
 | `kv-pool` | KV pool | Text | true | A model with a KV pool backs every slot's cells from one pool, each slot reaching the whole `max-context`. `true`: it grows and shrinks with the conversations. A count (`300000`, `"300k"`, `"1M"`): that many tokens of KV held from start, a floor; above it the pool grows and shrinks as with `true`. ... |
 | `ple-io` | PLE reading | Text | direct | Qwen4-35B-A3B, DeepSeek and Hy4-flash (the models with an n-gram table). `direct`: rows are read from the SSD in 4 KiB reads, so the table takes no RAM of its own; `ram`: the whole table is locked in RAM at start (in transparent huge pages where the system gives them), which reads its rows faster ... |
 | `ple-row-cache` | PLE row cache | Whole number | 1048576 (0 = off) | Qwen4-35B-A3B and DeepSeek V4.1. Bounded cache of fetched n-gram rows with `--ple-io direct`. Row size depends on the pack. The index uses 8 bytes per slot up front; row data is allocated as the cache fills. `--ple-io ram` loads the table instead. |
 | `ple-inflight` | PLE inflight | Whole number | 256 | Qwen4-35B-A3B. Outstanding SSD reads of the n-gram table with `ple-io direct`. |
-| `kv` | KV | Text | Flash-Next fp16, Qwen4-35B-A3B fp16, DeepSeek fp8, Qwen3.8-2 | KV storage. Qwen3.8-27B: `int8` takes about half of `fp16`'s memory per position, `nvfp4` about a quarter. `nvfp4` supports one card, `peer` and `split` and cannot be combined with `kv-resident` (guide). Flash-Next and Qwen4-35B-A3B: `int8` halves VRAM (recommended for Qwen4-35B-A3B; `fp16`, `int8` ... |
 | `kv-disk` | KV disk | Text | none (off) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Back streamed K/V blocks on disk in `DIR` (unbuffered `DirectFile` I/O), keeping only VRAM resident slots, compact scales, and a small staging ring in RAM. Supports `--kv int8` (codes + scales) and unquantized `--kv fp16` (raw FP16 blocks). Requires an explicit ... **Warning: Keeps chat contents on your SSD, where anything running as you can read them.** |
 | `prompt-cache-root` | Prompt cache root | Whole number | 2048 (0 = never) | Checkpoint the end of the system prompt when it is at least this long. |
+| `rope-scaling` | RoPE scaling | Text | model's, else none | Flash-Next and Qwen3.8-27B. Extend past the trained length (Qwen3.8-27B: `--max-context` up to 262,144 x `rope-scale`). Fixed for the run, and it changes every position's rotation, short prompts too (precision). **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `rope-scale` | RoPE scale | Number | model's, else 1 | Flash-Next and Qwen3.8-27B. Factor for `linear` and `yarn`. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `rope-freq-base` | RoPE freq base | Number | 0 (model's own) | Flash-Next and Qwen3.8-27B. Raw RoPE values. Leave at 0 unless you know them. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `rope-freq-scale` | RoPE freq scale | Number |  | Flash-Next and Qwen3.8-27B. Raw RoPE values. Leave at 0 unless you know them. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `yarn-orig-ctx` | YaRN orig Context | Number | 0 (the model's 262144), auto, 1, 32, 1 | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `yarn-ext-factor` | YaRN ext factor | Number |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `yarn-attn-factor` | YaRN attn factor | Number |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `yarn-beta-fast` | YaRN beta fast | Number |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `yarn-beta-slow` | YaRN beta slow | Number |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `no-prompt-skip` | No prompt skip | On or off | off | DeepSeek only. Run every row through every layer, the last one up to its attention. Slower; the same math. precision **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `prompt-tight-staging` | Prompt tight staging | On or off | off | Mistral 5 only. On a card without room for the prompt path's expert staging, try to read a long prompt in chunks, with one staging layer or a layer's experts in slices, before decode windows; with more than 64 experts of a layer off the card, one card and every expert layer MXFP4, only the slices ... **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `prompt-replay` | Prompt replay | On or off | off | DeepSeek only. Changes output. A prompt read runs layers 20 to 39 on its last 128 tokens only (and 8 more, which the window rings can step back), with windows clipped there. precision **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
 | `prompt-cache` | Prompt cache | Whole number | 6 | Conversation checkpoints a conversation keeps, about 118 MB of RAM each on Flash-Next. `0` reads every prompt from the start. |
 | `checkpoint-pool-mib` | Checkpoint pool | Whole number | 4096 | Page-locked RAM the checkpoints of every slot share, held from start (never more than the slots can hold). The pool is capped by the host RAM the load leaves; Flash-Next holds one conversation's checkpoints before its RAM copy, so the slots never take RAM from the experts. Past it the least ... |
 | `conversation-cache-page-lock` | Conversation cache page lock | on, off | on | Page-lock the parked conversation RAM tier. With `"off"` the tier still works and the OS can swap its pages out. |
@@ -666,20 +680,8 @@ Descriptions are the engines' own, except for the settings this app explains its
 | `conversation-cache-dir` | Conversation cache folder | Text | model cache folder | Another folder for the disk tier. |
 | `prompt-cache-every` | Prompt cache every | Whole number | 0 (off) | On one card, keep up to four checkpoints in RAM at multiples of N tokens so a changed message can resume before the edit. Requires `--prompt-cache`. Muse Glimmer needs a multiple of 2048 to align with its prompt chunks. Qwen4-exp packs (Flash-Next, Qwen4-35B-A3B) need every expert in the expert ... |
 | `late-edit-checkpoint` | Late edit checkpoint | On or off | off | Save one earlier boundary for edits near the end of a long text read. Requires one slot, a spare checkpoint and no RAM or disk conversation tier. Mistral 5 Nano uses a completed prompt pass with `prompt-cache-root` from 1 to 256. Muse Glimmer uses the last complete chunk before the turn on one card ... |
+| `short-read` | Short read | Whole number | 64 (0 = off) | Flash-Next only. A fresh part of at most N tokens is read through decode windows. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
 | `no-prompt-split` | No prompt split | On or off |  | Qwen4-35B-A3B peer mode: read long prompts entirely on the main card. The peer still computes its experts' rows. |
-| `rope-scaling` | RoPE scaling | Not editable | model's, else none | Flash-Next and Qwen3.8-27B. Extend past the trained length (Qwen3.8-27B: `--max-context` up to 262,144 x `rope-scale`). Fixed for the run, and it changes every position's rotation, short prompts too (precision). **Only for other models.** |
-| `rope-scale` | RoPE scale | Not editable | model's, else 1 | Flash-Next and Qwen3.8-27B. Factor for `linear` and `yarn`. **Only for other models.** |
-| `rope-freq-base` | RoPE freq base | Not editable | 0 (model's own) | Flash-Next and Qwen3.8-27B. Raw RoPE values. Leave at 0 unless you know them. **Only for other models.** |
-| `rope-freq-scale` | RoPE freq scale | Not editable |  | Flash-Next and Qwen3.8-27B. Raw RoPE values. Leave at 0 unless you know them. **Only for other models.** |
-| `yarn-orig-ctx` | YaRN orig Context | Not editable | 0 (the model's 262144), auto, 1, 32, 1 | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Only for other models.** |
-| `yarn-ext-factor` | YaRN ext factor | Not editable |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Only for other models.** |
-| `yarn-attn-factor` | YaRN attn factor | Not editable |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Only for other models.** |
-| `yarn-beta-fast` | YaRN beta fast | Not editable |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Only for other models.** |
-| `yarn-beta-slow` | YaRN beta slow | Not editable |  | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. **Only for other models.** |
-| `no-prompt-skip` | No prompt skip | Not editable | off | DeepSeek only. Run every row through every layer, the last one up to its attention. Slower; the same math. precision **Only for other models.** |
-| `prompt-tight-staging` | Prompt tight staging | Not editable | off | Mistral 5 only. On a card without room for the prompt path's expert staging, try to read a long prompt in chunks, with one staging layer or a layer's experts in slices, before decode windows; with more than 64 experts of a layer off the card, one card and every expert layer MXFP4, only the slices ... **Only for other models.** |
-| `prompt-replay` | Prompt replay | Not editable | off | DeepSeek only. Changes output. A prompt read runs layers 20 to 39 on its last 128 tokens only (and 8 more, which the window rings can step back), with windows clipped there. precision **Only for other models.** **Warning: Changes the model's answers. It hasn't been tested here.** |
-| `short-read` | Short read | Not editable | 64 (0 = off) | Flash-Next only. A fresh part of at most N tokens is read through decode windows. **Only for other models.** |
 
 </details>
 
@@ -687,11 +689,11 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | Basalt default | What it does |
 |---|---|---|---|---|
-| `temperature` | Temperature | Number, 0 to 2 | the model file's sampling, else the engine's | Higher gives more varied answers, lower more predictable ones. Hermes can send its own value instead. |
-| `top-p` | Top P | Number, 0.05 to 1 |  | Leaves out unlikely words. |
-| `top-k` | Top K | Whole number, 0 to 200 |  | Picks from this many likely words. 0 means no limit. |
+| `temperature` | Temperature | Number, 0 to 5 | the model file's sampling, else the engine's | Higher gives more varied answers, lower more predictable ones. Hermes can send its own value instead. |
+| `top-p` | Top P | Number, 0.01 to 1 |  | Leaves out unlikely words. |
+| `top-k` | Top K | Whole number, 0 to 1,000,000 |  | Picks from this many likely words. 0 means no limit. |
 | `min-p` | Min P | Number, 0 to 1 |  | Drops words far less likely than the best one. |
-| `presence-penalty` | Presence penalty | Number, 0 to 2 |  | Discourages repetition. High values can mix languages. |
+| `presence-penalty` | Presence penalty | Number, -2 to 2 |  | Discourages repetition. High values can mix languages. |
 | `fit-max-tokens` | Fit max tokens | On or off | off | Clamp `max_tokens` to the remaining context instead of a 400. |
 | `frequency-penalty` | Frequency penalty | Number |  | Default for a request that leaves the field out. See sampling. |
 | `repetition-penalty` | Repetition penalty | Number |  | Default for a request that leaves the field out. See sampling. |
@@ -704,7 +706,7 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | Basalt default | What it does |
 |---|---|---|---|---|
-| `reasoning-budget-tokens` | Thinking limit | Whole number, 0 to 65,536 | 0 | Thinking stops here and the answer starts. 0 means no limit. |
+| `reasoning-budget-tokens` | Thinking limit | Whole number, 0 to 1,048,576 | 0 | Thinking stops here and the answer starts. 0 means no limit. |
 | `chat-template-file` | Chat template file | Text | the pack's template | A chat template on disk used instead of the pack's `tokenizer/chat_template.jinja`, or the bundled one when the pack has none. The dialect stays the pack's: the file has to write the markers the model's own template writes (thinking, tool calls, turn ends) for the reply to be parsed. Refused on a ... |
 | `grammar` | Grammar | On or off | on | Hold tool calls and JSON formats (`json_object`, `json_schema`) to their schema inside the engine. Without it, other JSON formats are refused with 400. |
 | `reasoning-effort` | Reasoning effort | Text | unset (the template's default) | Reasoning effort for requests that name no effort, thinking switch or budget. See sampling. |
@@ -729,10 +731,10 @@ Descriptions are the engines' own, except for the settings this app explains its
 | `drafter` | Drafter | mtp, dflash2, dmtp | dmtp on one card or beside a peer when the pack has its sect | A pack with both an MTP and a DFlash 2 block drafter (Qwen4-35B-A3B): which one drafts. `dmtp`: the MTP drafts the first token and a DFlash 2 block the rest behind it; `dmtp` does not run with a layer split or `gpu-mode tensor`. |
 | `dmtp-weights` | DMTP weights | bf16, nvfp4 |  | the dmtp drafter's projections: nvfp4 (default) or bf16 (an A/B arm) |
 | `draft-vocab` | Draft vocab | Text | Inkling 2 Mini: the shipped data/draft-vocab/inkling2-dflash | The token list the drafter's head scores. Inkling 2 Mini and Mistral 5 Nano: a text list of ids (the DFlash 2 drafter's, the MTP block's), `none` scores the whole vocabulary. Qwen4-35B-A3B: int32 ids (the converter's `--draft-vocab` form, checked at start) in place of the pack's `mtp/draft_vocab`; ... |
+| `draft-experts` | Draft experts | Whole number | DeepSeek 32; ERNIE-5.5-Flash sized by the main card's free V | DeepSeek and ERNIE-5.5-Flash. DeepSeek: experts each drafter stage keeps (`0` = all 128). ERNIE-5.5-Flash: hot drafter experts each stage caches on the main card (`0`: none; a larger value is 128; a negative one is the default). **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `relaxed-drafting` | Relaxed drafting | Text | off | Flash-Next only. Changes output. Under sampling, keeps a draft the model gives probability P or more. Greedy, `logit_bias`, JSON and tool calls stay exact. precision **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
+| `mtp-max-t` | MTP max t | Whole number | 0 (= spec) | Flash-Next only. Caps the MTP's own windows. **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
 | `draft-log` | Draft log | Text |  | One line per verify window (width, accepted, time), and a `K` line each time prompt lookup skips the drafter launch (match, proposals, window). **Warning: Writes details of every chat to disk.** |
-| `draft-experts` | Draft experts | Not editable | DeepSeek 32; ERNIE-5.5-Flash sized by the main card's free V | DeepSeek and ERNIE-5.5-Flash. DeepSeek: experts each drafter stage keeps (`0` = all 128). ERNIE-5.5-Flash: hot drafter experts each stage caches on the main card (`0`: none; a larger value is 128; a negative one is the default). **Only for other models.** |
-| `relaxed-drafting` | Relaxed drafting | Not editable | off | Flash-Next only. Changes output. Under sampling, keeps a draft the model gives probability P or more. Greedy, `logit_bias`, JSON and tool calls stay exact. precision **Only for other models.** **Warning: Changes the model's answers. It hasn't been tested here.** |
-| `mtp-max-t` | MTP max t | Not editable | 0 (= spec) | Flash-Next only. Caps the MTP's own windows. **Only for other models.** |
 
 </details>
 
@@ -863,9 +865,9 @@ Descriptions are the engines' own, except for the settings this app explains its
 
 | Key | Name in the app | Takes | Basalt default | What it does |
 |---|---|---|---|---|
+| `short-text-guard` | Short text guard | On or off | off | DeepSeek-V4.1-Flash-1214 only. Changes output. While prompt and reply together are at most 128 tokens, only the first token uses the 22 experts that serve it. Stops short replies that break off or repeat themselves. precision **Warning: Only works with the models named in its description. Others may ignore it or not load.** |
 | `route-tail-skip` | Route tail skip | Text | off | Flash-Next, Qwen4-35B-A3B, DeepSeek, Hy4-flash and ERNIE-5.5-Flash. Changes output. Skips experts no GPU holds when they rank R or lower in every window entry; alone, R is k-1. Flash-Next and Qwen4-35B-A3B: needs the device MoE tail. precision **Warning: Changes the model's answers. It hasn't been tested here.** |
 | `route-prior` | Route prior | Text | off | Flash-Next, Qwen4-35B-A3B, DeepSeek, Hy4-flash and ERNIE-5.5-Flash. Changes output. Adds LAMBDA to held experts' router scores; alone, LAMBDA is 0.5 (DeepSeek 0.1, Hy4-flash 0.01, ERNIE-5.5-Flash 0.05). Flash-Next and Qwen4-35B-A3B: needs the device MoE tail. precision **Warning: Changes the model's answers. It hasn't been tested here.** |
-| `short-text-guard` | Short text guard | Not editable | off | DeepSeek-V4.1-Flash-1214 only. Changes output. While prompt and reply together are at most 128 tokens, only the first token uses the 22 experts that serve it. Stops short replies that break off or repeat themselves. precision **Only for other models.** **Warning: Changes the model's answers. It hasn't been tested here.** |
 
 </details>
 
