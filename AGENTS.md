@@ -23,9 +23,8 @@ Get-PSDrive C | Select-Object Free
 
 ## 2. Get the app
 ```powershell
-git clone https://github.com/chad-fiaschetti/-local-model-tuner.git "$env:USERPROFILE\local-model-tuner"
+git clone https://github.com/Ehaton/local-model-tuner.git "$env:USERPROFILE\local-model-tuner"
 ```
-Give the folder name as shown: the repository's own name starts with a dash, which confuses many commands.
 
 ## 3. Get an engine
 Use **llama.cpp** unless the user asks for Basalt. It runs on most cards and has the most models.

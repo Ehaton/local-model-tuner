@@ -36,7 +36,7 @@ For Windows 10 or 11. An NVIDIA card works best; AMD and Intel cards work with l
 ### Let an AI do it
 Give this to an AI assistant that can run commands on your PC, such as Claude Code:
 
-> Install Local Model Tuner on this PC. Follow https://github.com/chad-fiaschetti/-local-model-tuner/blob/main/AGENTS.md and ask me before you download anything.
+> Install Local Model Tuner on this PC. Follow https://github.com/Ehaton/local-model-tuner/blob/main/AGENTS.md and ask me before you download anything.
 
 ### Do it yourself
 1. **Install Python** 3.11 or newer, and Git. Then open a new PowerShell window.
@@ -46,7 +46,7 @@ Give this to an AI assistant that can run commands on your PC, such as Claude Co
    ```
 2. **Get the app.**
    ```powershell
-   git clone https://github.com/chad-fiaschetti/-local-model-tuner.git "$env:USERPROFILE\local-model-tuner"
+   git clone https://github.com/Ehaton/local-model-tuner.git "$env:USERPROFILE\local-model-tuner"
    cd "$env:USERPROFILE\local-model-tuner"
    ```
 3. **Get llama.cpp.** On its [releases page](https://github.com/ggml-org/llama.cpp/releases), open the newest release whose name starts with `b` and download the files for your card. Unpack them all into one folder.
